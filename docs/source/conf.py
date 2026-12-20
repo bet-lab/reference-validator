@@ -37,18 +37,13 @@ html_static_path = ["_static"]
 html_title = "BibTeX Validator"
 html_baseurl = "https://bet-lab.github.io/reference-validator/"
 
-# Custom CSS and JavaScript files
+# Custom CSS files
 # Load external resources (CDN) and local custom files
 html_css_files = [
     # Inter font from Google Fonts
     "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap",
     # Custom CSS with shadcn/ui styles and Tailwind utilities
     "custom.css",
-]
-
-html_js_files = [
-    # Custom JavaScript for interactive features
-    "custom.js",
 ]
 
 # Shibuya theme options
@@ -129,22 +124,4 @@ rst_prolog = """
 
 .. role:: gui-badge-openalex
    :class: badge badge-source-openalex
-
-.. role:: gui-status-review
-   :class: badge badge-status-review
-
-.. role:: gui-status-conflict
-   :class: badge badge-status-conflict
-
-.. role:: gui-status-different
-   :class: badge badge-status-different
-
-.. role:: gui-status-identical
-   :class: badge badge-status-identical
-
-.. role:: gui-btn-accept
-   :class: badge badge-status-accepted
-
-.. role:: gui-btn-reject
-   :class: badge badge-status-rejected
 """
