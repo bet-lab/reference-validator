@@ -441,3 +441,67 @@ test("a missing Web Lock still permits one reviewed server request without repla
     else Reflect.deleteProperty(navigator, "locks");
   }
 });
+
+for (const failure of ["missing lock", "denied lock", "blocked storage"]) {
+  test(`discard with ${failure} keeps the saved rejection even if access returns`, async () => {
+    const initial = review(row());
+    assert.ok(await writeDraft(review(row({ rejected: ["journal"] })), [], []));
+    const key = storageKey();
+    const saved = localStorage.getItem(key);
+    const session = new DraftSession(initial);
+    assert.deepEqual(session.draft?.rejected, [rejection]);
+
+    const storage = failure === "blocked storage";
+    const target = storage ? globalThis : navigator;
+    const property = storage ? "localStorage" : "locks";
+    const previous = Object.getOwnPropertyDescriptor(target, property);
+    const denied = () => {
+      throw new DOMException("Disabled", "SecurityError");
+    };
+    const value = failure === "missing lock" ? undefined : { request: async () => denied() };
+    Object.defineProperty(target, property, {
+      configurable: true,
+      ...(storage ? { get: denied } : { value }),
+    });
+    try {
+      const discard = await session.update(initial);
+      assert.ok(discard instanceof DraftUnavailable);
+      assert.match(discard.message, /Could not clear the saved draft/);
+    } finally {
+      if (previous) Object.defineProperty(target, property, previous);
+      else Reflect.deleteProperty(target, property);
+    }
+
+    const choices = { queue: [fill], deferred: ["paper"] };
+    assert.ok((await session.update(initial, choices)) instanceof DraftUnavailable);
+    const after = { ...initial, storage_key: "2".repeat(64) };
+    const other = new DraftSession(initial);
+    for (const next of [after, initial]) {
+      const result = await session.commit(async () => next, choices);
+      assert.ok(!(result instanceof DraftConflict));
+      assert.ok(result.error instanceof DraftUnavailable);
+      assert.match(result.error.message, /this tab/);
+      assert.equal(localStorage.getItem(key), saved);
+      assert.equal(readDraft(after), null);
+    }
+    assert.ok(other.changed());
+    assert.ok((await session.update(initial)) instanceof DraftUnavailable);
+    assert.equal(localStorage.getItem(key), saved);
+  });
+}
+
+test("a newer draft still blocks discard without Web Locks", async () => {
+  const initial = review(row());
+  assert.ok(await writeDraft(initial, [fill], []));
+  const stale = new DraftSession(initial);
+  assert.ok(await writeDraft(initial, [], ["paper"]));
+  const previous = Object.getOwnPropertyDescriptor(navigator, "locks");
+  Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
+  try {
+    assert.ok((await stale.update(initial)) instanceof DraftConflict);
+    assert.deepEqual(readDraft(initial)?.deferred, ["paper"]);
+  } finally {
+    if (previous) Object.defineProperty(navigator, "locks", previous);
+    else Reflect.deleteProperty(navigator, "locks");
+  }
+});

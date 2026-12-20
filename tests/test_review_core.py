@@ -347,6 +347,46 @@ class ManuscriptReviewTests(unittest.TestCase):
             self.run_review("--offline")[0]["citations"], dict(first, wildcard=True, unused=[])
         )
 
+    def test_bcf_set_names_as_members_require_real_bibliography_entries(self):
+        """Biber looks up a set member even when its name also declares a dynamic set."""
+        self.source.write_text(
+            "".join(f"@misc{{{key}, year=2021}}\n" for key in ("aa", "bb", "cc"))
+        )
+        self.artifact = self.artifact.with_suffix(".bcf")
+        self.artifact.write_text(
+            '<controlfile><section number="1">'
+            '<citekey type="set" members="aa,bb">bundleA</citekey><citekey>bundleA</citekey>'
+            '<citekey type="set" members="bundleA,cc">bundleB</citekey><citekey>bundleB</citekey>'
+            "</section></controlfile>"
+        )
+        output = StringIO()
+        args = [str(self.source), "--offline", "--strict", "--json", "--no-progress"]
+        with redirect_stdout(output):
+            code = main([*args, "--citations", str(self.artifact)])
+        self.assertEqual(code, 3)
+        cli = json.loads(output.getvalue())["citations"]
+        gui = self.run_review("--offline")[0]["citations"]
+        for check in (cli, gui):
+            self.assertEqual(check["keys"], ["aa", "bb", "bundleA", "cc"])
+            self.assertEqual(check["undefined"], ["bundleA"])
+        self.assertEqual(gui["unused"], [])
+
+    def test_bcf_set_names_are_local_to_the_numbered_reference_section(self):
+        """A later block in one section shares its sets, while another section does not."""
+        self.artifact = self.artifact.with_suffix(".bcf")
+        self.artifact.write_text(
+            '<bcf:controlfile xmlns:bcf="https://sourceforge.net/projects/biblatex">'
+            '<bcf:section number="0"><bcf:citekey type="set" members="old">group</bcf:citekey>'
+            '</bcf:section><bcf:section number="1"><bcf:citekey>z</bcf:citekey>'
+            '</bcf:section><bcf:section number="0"><bcf:citekey>group, a</bcf:citekey>'
+            '</bcf:section><bcf:section number="2"><bcf:citekey>z, group</bcf:citekey>'
+            "</bcf:section></bcf:controlfile>"
+        )
+        check = self.run_review("--offline")[0]["citations"]
+        self.assertEqual(check["keys"], ["old", "z", "a", "group"])
+        self.assertEqual(check["undefined"], ["group"])
+        self.assertEqual(check["unused"], [])
+
     def test_shared_alias_in_bcf_locks_review_without_guessing_the_owner(self):
         """Biber can emit both a canonical key and its unresolved alias in one BCF."""
         self.source.write_text(

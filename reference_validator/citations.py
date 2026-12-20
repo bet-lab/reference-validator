@@ -54,7 +54,7 @@ def _aux_keys(path: Path) -> Iterable[Tuple[str, bool]]:
 
 
 def _bcf_keys(path: Path) -> Iterable[Tuple[str, bool]]:
-    """Yield alias-aware Biber citekeys and members of dynamic entry sets."""
+    """Skip section-local set names in ordinary citations and check every set member."""
     parser = ElementTree.XMLParser(target=_BiberTree())
     try:
         root = ElementTree.parse(path, parser=parser).getroot()
@@ -63,14 +63,25 @@ def _bcf_keys(path: Path) -> Iterable[Tuple[str, bool]]:
     namespace, separator, local_name = root.tag.rpartition("}")
     if local_name != "controlfile":
         raise ValueError("Expected a Biber controlfile XML root")
-    records = list(root.iter(f"{namespace}{separator}citekey"))
+    citekey = f"{namespace}{separator}citekey"
+    records = list(root.iter(citekey))
+    # Biber can split a numbered reference section across several XML elements.
+    sections = {
+        record: section.get("number") or section
+        for section in root.iter(f"{namespace}{separator}section")
+        for record in section.findall(citekey)
+    }
     sets = {
-        record.text.strip() for record in records if record.get("type") == "set" and record.text
+        (sections.get(record), record.text.strip())
+        for record in records
+        if record.get("type") == "set" and record.text
     }
     for record in records:
-        values = record.get("members") if record.get("type") == "set" else record.text
-        for key in map(str.strip, (values or "").split(",")):
-            if key and key not in sets:
+        if record.get("type") == "set":
+            yield record.get("members", ""), True
+            continue
+        for key in map(str.strip, (record.text or "").split(",")):
+            if key and (sections.get(record), key) not in sets:
                 yield key, True
 
 

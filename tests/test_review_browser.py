@@ -56,20 +56,23 @@ class ReviewBrowserTests(unittest.TestCase):
         cls.browser = playwright.chromium.launch(channel="chrome", headless=True)
         cls.addClassCleanup(cls.browser.close)
 
-    def open_review(self, contents=SOURCE, destination_contents=None):
-        """Route browser traffic through FastAPI without a listening socket."""
-        directory = Path(self.enterContext(TemporaryDirectory()))
-        self.source = directory / "original.bib"
-        self.destination = directory / "reviewed.bib"
-        self.source.write_bytes(contents.encode("utf-8"))
-        if destination_contents is not None:
-            self.destination.write_bytes(destination_contents)
+    def open_review(self, contents=SOURCE, destination_contents=None, *, restart_from=None, web_locks=True):
+        """Serve a fresh validator and optionally reopen existing files with saved browser state."""
+        if restart_from is None:
+            directory = Path(self.enterContext(TemporaryDirectory()))
+            self.source = directory / "original.bib"
+            self.destination = directory / "reviewed.bib"
+            self.source.write_bytes(contents.encode("utf-8"))
+            if destination_contents is not None:
+                self.destination.write_bytes(destination_contents)
         validator = BibTeXValidator(self.source, output_file=self.destination)
         self.enterContext(patch.object(validator, "lookup", side_effect=confirmed))
         results = validator.validate_all(show_progress=False)
         app = create_gui_app(validator, results, require_revision=True)
         client = self.enterContext(TestClient(app, base_url=ORIGIN))
-        context = self.browser.new_context(viewport={"width": 1440, "height": 900}, service_workers="block")
+        context = self.browser.new_context(
+            viewport={"width": 1440, "height": 900}, service_workers="block", storage_state=restart_from
+        )
         errors = []
         self.addCleanup(self.assertEqual, errors, [])
         self.addCleanup(context.close)
@@ -92,6 +95,8 @@ class ReviewBrowserTests(unittest.TestCase):
             route.fulfill(status=response.status_code, headers=dict(response.headers), body=response.content)
 
         context.route("**/*", forward)
+        if not web_locks:
+            context.add_init_script('Object.defineProperty(navigator, "locks", { value: undefined })')
         page = context.new_page()
         page.set_default_timeout(5_000)
         page.on("pageerror", lambda error: errors.append(str(error)))
@@ -174,6 +179,39 @@ class ReviewBrowserTests(unittest.TestCase):
         first.get_by_role("button", name="Clear queue").click()
         other.get_by_role("button", name="Discard").click()
         expect(conflict).to_be_visible()
+        self.assertFalse(self.destination.exists())
+
+    def test_discard_without_web_locks_ignores_draft_and_allows_in_memory_choices(self):
+        """Discard in a restarted review leaves an inaccessible saved draft and its rejection alone."""
+        first = self.open_review()
+        self.detail.get_by_role("button", name="Reject", exact=True).click()
+        expect(self.detail.get_by_role("button", name="Undo rejection")).to_be_visible()
+        stored = first.context.storage_state()
+
+        reopened = self.open_review(restart_from=stored, web_locks=False)
+        requests = []
+        reopened.on("request", requests.append)
+        prompt = reopened.get_by_role("status").filter(has_text="Resume browser draft?")
+        expect(prompt).to_contain_text("1 rejected")
+        prompt.get_by_role("button", name="Discard", exact=True).click()
+
+        expect(prompt).to_be_hidden()
+        warning = reopened.get_by_role("alert").filter(has_text="Could not clear the saved draft")
+        expect(warning).to_contain_text("this tab")
+        expect(self.detail.get_by_role("button", name="Reject", exact=True)).to_be_enabled()
+        expect(self.detail.get_by_role("button", name="Undo rejection")).to_have_count(0)
+        self.detail.get_by_role("button", name="Queue", exact=True).click()
+        expect(reopened.get_by_role("status").filter(has_text="1 field in 1 reference")).to_be_visible()
+        # Chrome can enumerate the same keys in a different order after a restart.
+        current = reopened.context.storage_state()
+        for state in (stored, current):
+            for origin in state["origins"]:
+                origin["localStorage"].sort(key=lambda item: item["name"])
+        self.assertEqual(current, stored)
+        self.assertFalse(any(
+            request.method == "POST" and request.url.endswith("/api/resume") for request in requests
+        ))
+        self.assertEqual(self.source.read_bytes(), SOURCE.encode("utf-8"))
         self.assertFalse(self.destination.exists())
 
     def test_queue_in_old_tab_is_refused_after_save_empties_the_draft(self):

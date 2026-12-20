@@ -56,7 +56,7 @@ The check reads one citation file against one bibliography. Check whether a miss
 
 Choose **Review later** to mark a reference and find it again under **Deferred**. Drafts can save queued fills, rejections, and deferrals when the browser provides local storage and Web Locks. If draft saving is unavailable, keep the tab open to retain your current choices. To resume a saved draft, reopen the review in the same browser profile and at the same local address and port. The input and destination paths and contents, and the online or offline mode, must match. Wait for validation and choose **Resume**. Only choices that still match the current review are restored.
 
-Resuming a draft restores review decisions. A separate save confirmation is required to write the bibliography. Drafts expire after 30 days, and the browser keeps up to eight recent drafts per address and port. Select the output filename in the header to open **File and draft settings**, then choose **Clear saved draft** to remove the browser copy for this review. Your current choices and bibliography stay unchanged.
+Resuming a draft restores review decisions. A separate save confirmation is required to write the bibliography. If **Discard** cannot clear the saved draft, the copy remains in the browser and the current tab continues without resuming it. Drafts expire after 30 days, and the browser keeps up to eight recent drafts per address and port. Select the output filename in the header to open **File and draft settings**, then choose **Clear saved draft** to remove the browser copy for this review. Your current choices and bibliography stay unchanged.
 
 ## Keyboard Shortcuts
 

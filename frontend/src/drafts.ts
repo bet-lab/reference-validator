@@ -191,7 +191,13 @@ export class DraftConflict {
 
 /** Storage and quota failures leave the active review usable in memory. */
 export class DraftUnavailable {
-  readonly message = "Could not update the draft in this browser. Keep this tab open.";
+  readonly message: string;
+
+  constructor(retained = false) {
+    this.message = retained
+      ? "Could not clear the saved draft. It remains in this browser. You can continue in this tab, but new draft choices won’t be saved."
+      : "Could not update the draft in this browser. Keep this tab open.";
+  }
 }
 
 /**
@@ -215,6 +221,7 @@ async function serialized<T>(operation: (locked: boolean) => Promise<T>) {
 export class DraftSession {
   #key: string;
   #expected: string | null | undefined;
+  #retained?: { key: string; raw: string };
   #sequence = 0;
   readonly draft: Draft | null;
 
@@ -275,31 +282,46 @@ export class DraftSession {
     return serialized(async (locked) => {
       if (this.changed()) return new DraftConflict();
       const review = await submit();
-      const error = locked ? this.#publish(review, decisions, true) : new DraftUnavailable();
+      const error = this.#publish(review, decisions, locked, true);
       return { review, error };
     });
   }
 
   /** Serialize a browser-only change or explicit discard with pending server actions. */
   async update(review: Review, decisions?: Decisions) {
-    return serialized(async (locked) =>
-      locked ? this.#publish(review, decisions, false) : new DraftUnavailable(),
-    );
+    return serialized(async (locked) => this.#publish(review, decisions, locked));
   }
 
-  /** Called only while holding the origin lock. Never replace an unrelated destination draft. */
-  #publish(review: Review, decisions: Decisions | undefined, acknowledged: boolean) {
+  /** After a failed discard, keep this session in memory even if storage access returns. */
+  #publish(
+    review: Review,
+    decisions: Decisions | undefined,
+    locked: boolean,
+    acknowledged = false,
+  ) {
+    const key = prefix + review.storage_key;
+    const moving = key !== this.#key;
+    // Undo can return to the original key. Only the exact copy left behind is expected there.
+    const destination = this.#retained?.key === key ? this.#retained.raw : null;
+    const unavailable = () => {
+      if (!decisions && this.#expected && !this.#retained)
+        this.#retained = { key: this.#key, raw: this.#expected };
+      if (this.#retained && acknowledged && moving) {
+        this.#key = key;
+        this.#expected = destination;
+      }
+      return new DraftUnavailable(!!this.#retained);
+    };
+    if (!locked) return this.changed() ? new DraftConflict() : unavailable();
     if (
       this.#expected === undefined ||
       !opaqueKey.test(review.storage_key) ||
       (decisions && !complete(review))
     )
-      return new DraftUnavailable();
-    const key = prefix + review.storage_key;
+      return unavailable();
     try {
-      const moving = key !== this.#key;
       const recent = historyOfChanges();
-      const conflict = this.#stale(recent) || (moving && localStorage.getItem(key) !== null);
+      const conflict = this.#stale(recent) || (moving && localStorage.getItem(key) !== destination);
       if (acknowledged || (moving && !conflict)) {
         // A server change invalidates other tabs even when no draft can be migrated.
         recent.sequence++;
@@ -308,6 +330,7 @@ export class DraftSession {
       }
       if (conflict) return new DraftConflict();
       this.#sequence = recent.sequence;
+      if (this.#retained) return unavailable();
       const raw = decisions ? encode(review, decisions) : null;
       if (raw === null) localStorage.removeItem(key);
       else {
@@ -320,7 +343,7 @@ export class DraftSession {
       if (raw !== null) prune(key);
       return undefined;
     } catch {
-      return new DraftUnavailable();
+      return unavailable();
     }
   }
 }

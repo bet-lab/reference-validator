@@ -186,7 +186,7 @@
     writingDraft = true;
     try {
       draftError = await drafts.update(review);
-      if (!draftError) draft = null;
+      if (!conflict) draft = null;
       files?.close();
     } finally {
       writingDraft = false;
