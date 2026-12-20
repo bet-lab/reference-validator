@@ -1,9 +1,13 @@
-"""Identity checks are pure and independent of HTTP, storage and worker order."""
+"""Publication identity checks and local parsing regressions with stubbed providers."""
 
 import unittest
 from itertools import product
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from reference_validator.matching import Evidence, assess, discover, identifiers
+from reference_validator.validator import BibTeXValidator
 
 DOI = "10.1234/test"
 IDENTITY = {"title": "A study of {DNA}", "author": "Lee, Jane", "year": "2025"}
@@ -129,6 +133,8 @@ class MatchingTests(unittest.TestCase):
 
     def test_uncertain_arxiv_text_prevents_search_based_assignment(self):
         forms = (
+            "arXiv hep-th/9900001",
+            "arXiv:2501.11111v1, 2501.22222v2",
             r"arXiv:\unknown{2501.11111v1}",
             "arXiv preprint (2501.11111v1)",
             "arXiv:hep-th/9900001",
@@ -150,6 +156,44 @@ class MatchingTests(unittest.TestCase):
                 self.assertEqual(result.status, "review")
                 self.assertIn("arXiv", result.reason)
                 self.assertFalse(result.proposals)
+
+    def test_parsed_arxiv_references_constrain_provider_requests(self):
+        wanted = "2501.11111v1"
+        other = "2501.22222v2"
+        cases = [
+            (r"\texttt{arXiv:2501.11111v1}", wanted),
+            (r"\url{https://arxiv.org/abs/2501.11111v1}", wanted),
+            ("arXiv hep-th/9900001", None),
+            ("arXiv:2501.11111v1, 2501.22222v2", None),
+        ]
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "paper.bib"
+            for (note, expected), returned in product(cases, (wanted, other)):
+                with self.subTest(note=note, returned=returned):
+                    source = (
+                        "@misc{x,title={A study of DNA},author={Jane Lee},year={2025},note={"
+                        + note
+                        + "}}"
+                    )
+                    path.write_text(source, encoding="utf-8")
+                    validator = BibTeXValidator(str(path))
+                    response = dict(IDENTITY, eprint=returned, eprinttype="arxiv")
+                    with patch.object(
+                        validator, "_fetch_concurrently", return_value={"arxiv": response}
+                    ) as fetch:
+                        (result,) = validator.validate_all(show_progress=False)
+                    if expected:
+                        fetch.assert_called_once()
+                        self.assertEqual(fetch.call_args.args[1], expected)
+                    else:
+                        fetch.assert_not_called()
+                    validator.apply_automatic()
+                    if expected == returned:
+                        self.assertTrue(result.arxiv_valid)
+                        self.assertEqual(validator.applied["x"]["eprint"], wanted)
+                    else:
+                        self.assert_blocked(result.decision)
+                        self.assertEqual(path.read_text(encoding="utf-8"), source)
 
     def test_arxiv_reference_ends_before_fragments_and_unrelated_numbers(self):
         requested = "2501.11111v1"

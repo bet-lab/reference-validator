@@ -56,13 +56,17 @@ ARXIV_REFERENCE = re.compile(
     re.IGNORECASE,
 )
 ARXIV_UNPARSED = re.compile(
-    rf"{ARXIV_PATH}|{ARXIV_LABEL}(?:\s*[:：]|[,\s(\[]*(?:\d{{4}}[.\d]|\\))",
+    rf"{ARXIV_PATH}|{ARXIV_LABEL}(?:\s*[:：]|[,\s(\[]*(?:\d{{4}}[.\d]|\\))"
+    r"|\d{4}\s*\.\s*\d|/\d{7}",
     re.IGNORECASE,
 )
+GRANT_NUMBER = re.compile(r"\bgrant\s+\d{4}\.\d{4,5}\b", re.IGNORECASE)
 
 
 def _identifier_text(value):
     """Interpret familiar TeX spaces only while locating identifiers."""
+    # Keep the boundary between a command name and the enclosed reference.
+    value = re.sub(r"\\[A-Za-z]+(?=\{)", r"\g<0> ", value)
     return TEX_SPACE.sub(" ", value).replace("{", "").replace("}", "").replace(r"\#", "#")
 
 
@@ -108,8 +112,12 @@ def identifier_issue(fields, groups):
         return "Invalid PubMed identifier format"
     for key in ARXIV_FIELDS:
         text = _identifier_text(fields.get(key, ""))
-        # Only unmatched arXiv markers matter. Numbers elsewhere may be grant IDs.
-        if ARXIV_UNPARSED.search(ARXIV_REFERENCE.sub(" ", text)):
+        if "arxiv" not in text.lower():
+            continue
+        # Another ID in a list may have no second label. Keep legacy archive/number
+        # references and unmatched modern numbers out of automatic discovery.
+        remaining = GRANT_NUMBER.sub(" ", ARXIV_REFERENCE.sub(" ", text))
+        if ARXIV_UNPARSED.search(remaining):
             return f"Unrecognized arXiv identifier in {key}"
     if ids and (pmids or any(not ARXIV_DOI.fullmatch(d) for d in dois)):
         return "Preprint and publication identifiers require separate review"
