@@ -202,6 +202,26 @@ class CliTests(unittest.TestCase):
         self.assertEqual(output.read_bytes(), _BIB)
         self.assertEqual(self.source.read_bytes(), _BIB)
 
+    def test_no_entries_preserve_nonempty_output_and_report_missing_marker(self):
+        """Separate refused saves from incomplete source checks."""
+        output = self.directory / "existing.bib"
+        for data, expected in ((b"", 1), (b"% notes\n", 1), (b"article{lost,title={T}}\n", 4)):
+            with self.subTest(data=data):
+                self.source.write_bytes(data)
+                output.write_bytes(_BIB)
+                code, stdout, stderr = self.run_cli(
+                    "--offline", "--strict", "--json", "--update", "--output", output
+                )
+                self.assertEqual(code, expected, stderr)
+                self.assertEqual(output.read_bytes(), _BIB)
+                self.assertEqual(self.source.read_bytes(), data)
+                report = json.loads(stdout)
+                if expected == 4:
+                    self.assertIn("missing @", report["issues"][0])
+                else:
+                    self.assertIn("no entries", stderr)
+                    self.assertFalse(report["incomplete"])
+
     def test_missing_report_parent_blocks_update_before_validation(self):
         """Reject an unusable report destination before changing either file."""
         output = self.directory / "updated.bib"

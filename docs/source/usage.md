@@ -40,7 +40,9 @@ bibtex-validator references.bib --update --output references_enriched.bib
 bibtex-validator references.bib --report validation_report.txt
 ```
 
-Updates apply after validation. Automatic updates fill eligible missing fields and leave populated fields for individual review. A separate destination is based on the input bibliography and can replace an existing copy, even if there are no eligible additions. Validation refuses bibliography writes on duplicate keys, unparsed source, worker or provider failures, and stale file snapshots. Use distinct report and bibliography paths. Path checks use the effective report filename, including its prefix, and reject unsafe write targets such as symlinks and hard links.
+Updates apply after validation. Automatic updates fill eligible missing fields and leave populated fields for individual review. A separate destination is based on the input bibliography and can replace an existing copy, even if there are no eligible additions. If the input has no parsed entries, the validator refuses to replace a separate nonempty file.
+
+Validation refuses bibliography writes on duplicate keys, unparsed source, worker or provider failures, and stale file snapshots. Unparsed source includes likely entries missing their initial `@` and declarations after `%` on the same line. Classic BibTeX can read a percent-prefixed entry that Biber treats as a comment. Use distinct report and bibliography paths. Path checks use the effective report filename, including its prefix, and reject unsafe write targets such as symlinks and hard links.
 
 ## Manuscript Checks and JSON
 
@@ -49,7 +51,7 @@ bibtex-validator references.bib --offline --json --strict --citations manuscript
 bibtex-validator references.bib --offline --json --citations manuscript.bcf --report validation.json
 ```
 
-Compile the manuscript first. The citation check reads explicit citekeys in the supplied artifact in first-citation order, including members of Biber entry sets. It compares them with the single supplied bibliography. Cited keys from other bibliographies can therefore appear undefined. The check records a wildcard such as `\nocite{*}` and checks any explicit keys. It reads only the supplied file, so keys recorded exclusively in included `.aux` files are outside its coverage.
+Compile the manuscript first. The citation check reads explicit citekeys in the supplied artifact in first-citation order, including members of Biber entry sets. It compares them with the single supplied bibliography. Biber `.bcf` files and biblatex `.aux` records also resolve comma-separated aliases in the bibliography's `ids` fields. The report preserves the keys recorded in the artifact. Classic BibTeX `.aux` records match bibliography entry keys. Cited keys from other bibliographies can appear undefined. The check records a wildcard such as `\nocite{*}` and checks any explicit keys. It reads only the supplied file, so keys recorded exclusively in included `.aux` files are outside its coverage.
 
 With `--json`, the report has `schema_version: 1` and includes a summary, source issues, entries in input order, provider evidence, proposals, applied fields, and a citation result if requested. It also includes `has_findings` and `incomplete`. Progress and diagnostics go to standard error. The report goes to standard output or, with `--report`, to the prefixed file. The second example writes `bibtex_validation.json`.
 

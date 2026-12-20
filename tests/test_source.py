@@ -66,6 +66,34 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(), TWO_CITATIONS)
         self.assertEqual(bib.db.entries[0]["year"], "2025")
 
+    def test_no_entries_cannot_replace_a_nonempty_destination(self):
+        self.output.write_bytes(TWO_CITATIONS)
+        for data in (b"", b"% notes\n", b"@comment{No entries}\n"):
+            with self.subTest(data=data):
+                self.source.write_bytes(data)
+                bib = Bibliography(self.source, self.output)
+                self.assertEqual(bib.issues, [])
+                with self.assertRaisesRegex(SourceError, "no entries"):
+                    bib.apply({})
+                self.assertEqual(self.output.read_bytes(), TWO_CITATIONS)
+                self.assertEqual(Bibliography(self.source, self.source).apply({}).entries, [])
+                self.assertEqual(self.source.read_bytes(), data)
+
+    def test_entry_examples_in_comments_and_values_are_not_declarations(self):
+        data = (
+            b"Article (draft, under review)\nExample (x, y = 2)\n"
+            b"% article{ignored,title={Example}}\n"
+            b"@comment{\nbook{ignored,title={Example}}\n}\n"
+            b'@string{prefix = "Text" # {\narticle{ignored,title={Example}}\n}}\n'
+            b'@preamble{"\nonline{ignored,title={Example}}\n"}\n'
+            b"@misc{actual, title=prefix, note={\narticle{ignored,title={Example}}\n}}\n"
+        )
+        self.source.write_bytes(data)
+        bib = Bibliography(self.source, self.output)
+        self.assertEqual(bib.issues, [])
+        self.assertEqual([entry["ID"] for entry in bib.apply({}).entries], ["actual"])
+        self.assertEqual(self.output.read_bytes(), data)
+
     def test_braces_macros_comments_and_mixed_line_endings(self):
         data = (
             "\ufeff% Unchanged – user@example.org\r\n"
@@ -124,6 +152,9 @@ class SourceTests(unittest.TestCase):
             ("@preamble{bad, title={wrong declaration}}", "unparsed"),
             ("text@misc{bad, title={ambiguous}}", "unparsed"),
             ("text% @misc{bad, title={ambiguous}}", "unparsed"),
+            ("% @article{lost, title={Ambiguous comment}}", "ambiguous comment"),
+            ("article{lost, title={Missing marker}}", "missing @"),
+            ("  ONLINE (lost, title={Missing marker})", "missing @"),
         ):
             with self.subTest(bad=bad):
                 data = TWO_CITATIONS + bad.encode() + b"\n@book{last, title={OK}}\n"
@@ -142,12 +173,12 @@ class SourceTests(unittest.TestCase):
     def test_parenthesized_directives_do_not_expose_inner_declarations(self):
         data = (
             b"@comment(Reference (2026)\n@article{paper, title={ignored}}\n)\n"
-            b'@string(pub="Series (A)")\n% @book{paper, title={comment}}\n' + TWO_CITATIONS
+            b'@string(pub="Series (A)")\n' + TWO_CITATIONS
         )
         self.source.write_bytes(data)
         bib = Bibliography(self.source, self.output)
         self.assertEqual(bib.issues, [])
-        self.assertEqual(bib.positions, [6, 7])
+        self.assertEqual(bib.positions, [5, 6])
         self.assertEqual(bib.db.strings["pub"], "Series (A)")
         bib.apply({"paper": {"year": "2024"}})
         self.assertEqual(self.output.read_bytes(), data.replace(b"2025", b"2024"))

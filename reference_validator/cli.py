@@ -146,8 +146,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 return run_gui(validator, args.port)
             citations = None
             if args.citations is not None:
-                bibliography_keys = (result.entry_key for result in validator.results)
-                citations = check_citations(args.citations, bibliography_keys)
+                bibliography_keys = (entry["ID"] for entry in validator.db.entries)
+                ids_fields = (entry["ids"] for entry in validator.db.entries if "ids" in entry)
+                citations = check_citations(
+                    args.citations, bibliography_keys, ids_fields=ids_fields
+                )
             data = report_data(validator, citations)
             if args.update:
                 if data["incomplete"]:

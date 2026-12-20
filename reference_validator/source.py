@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple, TypeVar
 
-from bibtexparser.bibdatabase import BibDatabase, UndefinedString
+from bibtexparser.bibdatabase import STANDARD_TYPES, BibDatabase, UndefinedString
 from bibtexparser.bparser import BibTexParser
 
 
@@ -135,7 +135,11 @@ def atomic_report(path: Path, text: str):
 # bibtexparser can silently treat invalid records as comments, collapse duplicate
 # fields, or expand tabs. Locate spans in the original text independently, then
 # require the parser to agree on each declaration, including custom types.
-_NEXT = re.compile(r"%[^\r\n]*|(?<!\w)@|@(?=[A-Za-z]+\s*[{(])")
+_NEXT = re.compile(
+    r"%[^\r\n]*|(?<!\w)@|@(?=[A-Za-z]+\s*[{(])"
+    r"|(?<![^\r\n])[\ufeff \t]*(?P<bare>[A-Za-z]+)\s*[{(]"
+)
+_KNOWN_TYPES = STANDARD_TYPES | {"online", "dataset", "software", "report", "thesis", "collection"}
 _HEADER = re.compile(r"@([A-Za-z]+)\s*([{(])")
 _KEY = re.compile(r"\s*([^,\s{}()]+)\s*,(\s*)")
 _FIELD = re.compile(r"([A-Za-z0-9_().+-]+)\s*=\s*")
@@ -250,14 +254,20 @@ def _parse(text: str):
         if not token:
             break
         cursor = token.end()
-        start = token.start()
+        bare = token["bare"]
+        start = token.start("bare") if bare else token.start()
         line = bisect_right(starts, start)
         position = f"line {line}, column {start - starts[line - 1] + 1}"
+        if bare:
+            # Recognize a likely record only at top level, with a citekey and field.
+            key = _KEY.match(text, cursor)
+            if bare.lower() in _KNOWN_TYPES and key and _FIELD.match(text, key.end()):
+                issues.append(f"{position}: unparsed {bare} declaration (missing @)")
+            continue
         if token[0] != "@":
-            # A percent at the start of a line is a Biber comment. After
-            # other text it may conceal a real declaration on that line.
-            if _HEADER.search(token[0]) and text[starts[line - 1] : start].strip(" \t\ufeff"):
-                issues.append(f"{position}: unparsed declaration after an inline %")
+            # Even a leading % can hide a declaration from Biber but not BibTeX.
+            if _HEADER.search(token[0]):
+                issues.append(f"{position}: unparsed declaration after % (ambiguous comment)")
             continue
         header = _HEADER.match(text, start)
         if not header or (start and text[start - 1].isalnum()):
@@ -373,6 +383,8 @@ class Bibliography:
         if self.issues:
             raise SourceError("; ".join(self.issues))
         check_paths(self.source, self.output)
+        if not self._original and self.source != self.output and self._dest and self._dest.data:
+            raise SourceError("Cannot replace a nonempty output when the input has no entries.")
         text, expected = self._patch(changes)
         data = text.encode("utf-8")
 
