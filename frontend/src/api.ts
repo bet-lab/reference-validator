@@ -19,6 +19,10 @@ const summary = v.object({
   key: v.string(),
   doi: v.string(),
   failed: v.boolean(),
+  duplicate: v.boolean(),
+  rejected: strings,
+  signatures: values,
+  invalid_doi: v.boolean(),
   attention: v.boolean(),
   errors: count,
   warnings: count,
@@ -52,7 +56,21 @@ export const responses = {
     entries: v.array(summary),
     issues: strings,
     offline: v.boolean(),
+    retryable: v.optional(v.boolean()),
     file: v.string(),
+    destination: name,
+    in_place: v.boolean(),
+    storage_key: v.string(),
+    citations: v.nullable(
+      v.object({
+        file: v.string(),
+        undefined: strings,
+        unused: strings,
+        wildcard: v.boolean(),
+        error: v.string(),
+        keys: strings,
+      }),
+    ),
     revision: name,
   }),
   entry: v.object({
@@ -76,8 +94,10 @@ export const responses = {
   mutation: v.object({
     success: v.literal(true),
     revision: name,
+    storage_key: v.string(),
     changed: v.array(summary),
   }),
+  preview: v.object({ revision: name, diff: v.string() }),
 };
 
 /** One complete or still-running pass over the bibliography. */
@@ -88,13 +108,17 @@ export type Entry = v.InferOutput<typeof summary>;
 export type Detail = v.InferOutput<typeof responses.entry>;
 /** One source's offer for a particular field. */
 export type Proposal = v.InferOutput<typeof proposal>;
+/** The server addresses a field by its unique citekey and field name. */
+export type Target = { entry_key: string; field: string };
+/** A single atomic restore may cover a whole prior batch. */
+export type Restore = { restores: Target[] };
 
 /** Only explicit commands are posted. Rejecting fields changes the review session only. */
 export type Command =
   | { changes: { entry_key: string; field: string; source: string }[] }
   | { entry_key: string; accepted_fields: [string]; selected_sources: Record<string, string> }
   | { entry_key: string; rejected_fields: string[] }
-  | { entry_key: string; field: string };
+  | Restore;
 
 /** Request local review data once. Abort old reads and never follow redirects or replay writes. */
 async function request<T>(
@@ -146,6 +170,27 @@ export async function readEntry(key: string, signal: AbortSignal) {
 
 /** Bind each explicit edit to the displayed revision. Never resubmit on a conflict. */
 export function submit(command: Command, revision: string, signal: AbortSignal) {
-  const path = "changes" in command ? "batch" : "field" in command ? "restore" : "save";
+  const path = "changes" in command ? "batch" : "restores" in command ? "undo" : "save";
   return request(path, responses.mutation, signal, { ...command, revision });
+}
+
+/** Render the exact submitted edit without writing. Reject a stale preview before confirmation. */
+export async function preview(command: Command, revision: string, signal: AbortSignal) {
+  const result = await request("preview", responses.preview, signal, { ...command, revision });
+  if (result.revision !== revision) throw new Error("The review changed. Reload before saving.");
+  return result.diff;
+}
+
+/** The server retries only failed checks and returns the complete, updated snapshot. */
+export function retryFailed(revision: string, signal: AbortSignal) {
+  return request("retry", responses.entries, signal, { revision });
+}
+
+/** Restore only matching declined proposals to this session without accepting any edits. */
+export function resumeRejected(
+  rejected: (Target & { signature: string })[],
+  revision: string,
+  signal: AbortSignal,
+) {
+  return request("resume", responses.mutation, signal, { revision, rejected });
 }

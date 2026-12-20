@@ -5,12 +5,12 @@
 ```bash
 bibtex-validator references.bib --gui
 bibtex-validator references.bib --gui --output references_enriched.bib
-bibtex-validator references.bib --gui --offline
+bibtex-validator references.bib --gui --offline --citations manuscript.bcf
 ```
 
 Use `uv run bibtex-validator` in a uv project. The review opens in your browser when local diagnostics are ready. You can browse and search while the progress indicator counts completed metadata checks. Editing is disabled while validation is running.
 
-The default address is `http://127.0.0.1:8010/`. Use `--port` to choose another port. With `--offline`, providers are skipped and publication metadata remains unverified. Opening the GUI leaves the bibliography untouched. Saves go to the input file by default or to the destination supplied with `--output`.
+The default address is `http://127.0.0.1:8010/`. Use `--port` to choose another port. With `--offline`, providers are skipped and publication metadata remains unverified. Opening the GUI leaves the bibliography untouched. The review shows the exact destination and whether saves write in place or to a separate output.
 
 ## Reviewing References
 
@@ -26,17 +26,37 @@ Select a reference to inspect its local diagnostics, match rationale, field prop
 | **Conflicts** | Entries with conflicts or minor metadata differences. |
 | **Fills** | Entries with proposed values for missing fields. |
 | **Verified** | Confirmed matches with no outstanding findings that need attention. |
-| **Queued** | Entries with unsaved fills in this tab. |
+| **Queued** | Entries with unsaved fills. |
+| **Deferred** | Entries marked for later review. |
 
-Some findings have no selectable correction. Inspect the rationale and provider outcomes to see why a change is unavailable.
+Use **Errors** to find duplicate citekeys. Select a duplicate to compare the declarations' titles, authors, years, and DOIs with their input line numbers. Correct duplicate keys in the bibliography and restart the review before saving changes.
+
+Some findings have no selectable correction. Inspect the rationale and provider outcomes to see why a change is unavailable. If a worker or provider check fails, use **View errors** to see affected entries and **Retry failed** to check them again. Completed entries keep their results and order. Saves and proposal decisions remain locked until validation completes without failures.
 
 ## Saving Changes
 
-- Queue eligible missing fields one at a time or use **Queue all fills** to collect them across the bibliography. Use **Queued** to review them, then choose **Save queued** to apply the full queue in one checked write. Queueing leaves the files untouched. The queue lives in the current browser tab and is cleared on reload.
-- For a selectable conflict or another proposal that needs an individual choice, select a provider and save that field explicitly. This writes the field immediately.
-- **Reject** dismisses a proposal for this review session. Use **Undo** on a rejected field to bring its proposal back. Undoing a saved field writes the original value back or removes the newly added field.
+- Choose **Queue** for one eligible missing field, **Queue results** for every page matching the current search and filter, or **Queue all** for the entire bibliography. **Show all queued** clears the search and shows every queued reference.
+- **Save queued** previews all queued fields, including hidden ones. Read the unified BibTeX diff and check the destination before choosing **Confirm save**. For a selectable conflict or other manual proposal, choose a provider and preview and confirm that field separately.
+- In-place saves compare against the current input. A separate output that already exists is compared against its current contents, so the diff shows what will be replaced. For a new output, the diff compares against the input bibliography.
+- Use **Undo save** in the confirmation notice to review and confirm a new diff. Undoing a batch restores its saved fields together. **Restore original** restores one saved field. **Undo rejection** returns a dismissed proposal to review without writing the bibliography.
 
-A provider failure blocks edits. If the review changes in another tab, reload to get the current revision. If the input or destination changes on disk, restart validation. A refused batch leaves the destination and queue as they were.
+Queueing and previewing leave the files untouched. Reload if the review reports a conflict with another tab. A confirmed save can change the review even when the destination already matches. The reload prompt warns that unsaved choices in the current tab will be lost. If the input or destination changes on disk, restart validation. A refused batch leaves the destination and queue as they were.
+
+On a narrow screen, choose **Checks** in the header to open submission checks. The queue controls appear below the header when there are eligible or queued fields. Choose **List** to return from a reference to the list.
+
+## Checking a Manuscript
+
+Compile the manuscript, then pass its `.aux` or `.bcf` file with `--citations`. Open the submission check to review bibliography errors, DOI status, duplicate citekeys, and citation findings together. A missing citekey appears in the supplied file and has no match in this bibliography. A wildcard such as `\nocite{*}` includes the whole bibliography while the review still checks explicit keys.
+
+Biber `.bcf` and biblatex `.aux` records resolve aliases in the bibliography's `ids` fields. If a cited alias belongs to several entries, the review names the entries and still reports independently missing citekeys. Alias ambiguity locks edits and prevents a citation coverage result. Keep the alias on the intended entry only, then recompile the manuscript and reopen the review.
+
+The check reads one citation file against one bibliography. Check whether a missing citekey is present in another `.bib` file used by the manuscript. Before removing an entry absent from the supplied file, check included `.aux` files and other documents that use the same bibliography. An unreadable or malformed citation file locks edits. The submission check never deletes entries. [Command-line citation check](usage.md#manuscript-checks-and-json)
+
+## Resuming a Draft
+
+Choose **Review later** to mark a reference and find it again under **Deferred**. Drafts can save queued fills, rejections, and deferrals when the browser provides local storage and Web Locks. If draft saving is unavailable, keep the tab open to retain your current choices. To resume a saved draft, reopen the review in the same browser profile and at the same local address and port. The input and destination paths and contents, and the online or offline mode, must match. Wait for validation and choose **Resume**. Only choices that still match the current review are restored.
+
+Resuming a draft restores review decisions. A separate save confirmation is required to write the bibliography. If **Discard** cannot clear the saved draft, the copy remains in the browser and the current tab continues without resuming it. Drafts expire after 30 days, and the browser keeps up to eight recent drafts per address and port. Select the output filename in the header to open **File and draft settings**, then choose **Clear saved draft** to remove the browser copy for this review. Your current choices and bibliography stay unchanged.
 
 ## Keyboard Shortcuts
 
@@ -45,9 +65,12 @@ A provider failure blocks edits. If the review changes in another tab, reload to
 | `/` | Focus search. |
 | `J` or Right or Down arrow | Move to the next listed entry. |
 | `K` or Left or Up arrow | Move to the previous listed entry. |
+| `Home` or `End` | Move to the first or last listed entry. |
+| `Page Up` or `Page Down` | Move ten entries through the list. |
 | `N` | Move to the next listed entry that needs attention. |
 | `A` | Queue the next eligible fill for the selected entry. |
 | `U` | Undo the last queued fill. |
+| `Esc` | Close the active dialog or return to the list. |
 | `?` | Show the full shortcut list. |
 
-Shortcuts pause while you type or select a provider. See the [validation logic](logic.md) for which changes can be saved.
+Use `Tab` and `Shift+Tab` to move focus through controls. Shortcuts pause while you type or select a provider. See the [validation logic](logic.md) for which changes can be saved.

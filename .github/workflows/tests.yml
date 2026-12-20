@@ -38,6 +38,14 @@ jobs:
             env "HOME=$HOME" REFERENCE_VALIDATOR_REQUIRE_TEX=1 \
             "$PWD/.venv/bin/python" -m unittest discover -s tests
 
+      - name: Exercise the review GUI in installed Google Chrome
+        run: |
+          uv run --locked --with 'playwright==1.66.1' sh -ec '
+            sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" \
+              env "HOME=$HOME" "PYTHONPATH=${PYTHONPATH-}" REFERENCE_VALIDATOR_REQUIRE_CHROME=1 \
+              "$(command -v python)" -m unittest discover -s tests -p test_review_browser.py -v
+          '
+
       - name: Build and install the wheel in a clean environment
         run: |
           uv build --wheel --out-dir "$RUNNER_TEMP/wheel"

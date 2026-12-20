@@ -30,7 +30,7 @@ The first command prints a text report and leaves the bibliography untouched. Th
 | `--strict` | Return distinct exit codes for findings and incomplete checks. |
 | `--citations AUX_OR_BCF` | Compare citekeys from one compiled LaTeX `.aux` or Biber `.bcf` file with this bibliography. |
 
-`--gui` is incompatible with `--update`, `--report`, `--json`, `--strict`, and `--citations`. It can be used with `--offline` for local review.
+`--gui` is incompatible with `--update`, `--report`, `--json`, and `--strict`. Combine it with `--offline` for local review or with `--citations` to include compiled manuscript checks in the browser.
 
 ## Updating and Reporting
 
@@ -49,9 +49,12 @@ Validation refuses bibliography writes on duplicate keys, unparsed source, worke
 ```bash
 bibtex-validator references.bib --offline --json --strict --citations manuscript.aux
 bibtex-validator references.bib --offline --json --citations manuscript.bcf --report validation.json
+bibtex-validator references.bib --offline --gui --citations manuscript.bcf
 ```
 
 Compile the manuscript first. The citation check reads explicit citekeys in the supplied artifact in first-citation order, including members of Biber entry sets. It compares them with the single supplied bibliography. Biber `.bcf` files and biblatex `.aux` records also resolve comma-separated aliases in the bibliography's `ids` fields. The report preserves the keys recorded in the artifact. Classic BibTeX `.aux` records match bibliography entry keys. Cited keys from other bibliographies can appear undefined. The check records a wildcard such as `\nocite{*}` and checks any explicit keys. It reads only the supplied file, so keys recorded exclusively in included `.aux` files are outside its coverage.
+
+In GUI mode, open the [submission check](gui.md#checking-a-manuscript) for manuscript and bibliography findings. An unreadable or malformed artifact locks GUI edits. Unused entries are reported in the scope of the supplied artifact and never removed automatically.
 
 With `--json`, the report has `schema_version: 1` and includes a summary, source issues, entries in input order, provider evidence, proposals, applied fields, and a citation result if requested. It also includes `has_findings` and `incomplete`. Progress and diagnostics go to standard error. The report goes to standard output or, with `--report`, to the prefixed file. The second example writes `bibtex_validation.json`.
 

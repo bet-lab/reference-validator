@@ -6,8 +6,8 @@ The validator checks a manuscript's BibTeX bibliography for missing or conflicti
 
 | Area | Source of truth |
 | --- | --- |
-| Manuscript citations and local edits | The supplied `.bib` file is the authority for citekeys and local values. The optional `.aux` or `.bcf` provides the keys used by the compiled manuscript. |
-| Pending review | Validation and proposals refer to the original bibliography snapshot. The browser tab holds unsaved fills until save or reload. The server keeps rejections and applied choices for the current review. |
+| Manuscript citations and local edits | The supplied `.bib` file is the authority for citekeys and local values. The optional `.aux` or `.bcf` supplies the citation keys recorded in that file. |
+| Pending review | Validation and proposals refer to the original bibliography snapshot. The client holds the queue and deferrals. The server keeps rejections and applied choices for the current review. Browser-local drafts store resumable choices for a matching review. |
 | Published metadata | Providers supply evidence. The matching rules decide whether it identifies the cited publication and which field proposals are eligible. |
 | Runtime behavior | [The package](../../reference_validator/) implements validation, metadata lookups, and writes. The [compatibility module](../../validate_bibtex.py) exposes the public imports and CLI, and [packaging metadata](../../pyproject.toml) defines the installed command. |
 | Verification | The [test suite](../../tests/) exercises offline regression cases and manuscript compilation. The smoke check below exercises the documented command path. |
@@ -18,13 +18,19 @@ The CLI and GUI use [`BibTeXValidator`](../../reference_validator/validator.py).
 
 The [provider layer](../../reference_validator/providers.py) records found, absent, failed, and skipped outcomes. It bounds requests per provider and caps attempts. In offline mode it skips every provider. The [matching rules](../../reference_validator/matching.py) require identifier confirmation and corroborating title, author, and year before allowing a proposal to be applied. Search can nominate an identifier for verification. A successful lookup can still point to a different publication or version.
 
-The default CLI invocation reports without writing the bibliography. The report writer applies the historical `bibtex_` filename prefix before checking for collisions. JSON is versioned and keeps progress and diagnostics on standard error. Strict mode uses the report's findings and incomplete classifications. [Citation checks](../../reference_validator/citations.py) compare keys in one supplied artifact with the input bibliography.
+The default CLI invocation reports without writing the bibliography. The report writer applies the historical `bibtex_` filename prefix before checking for collisions. JSON is versioned and keeps progress and diagnostics on standard error. Strict mode uses the report's findings and incomplete classifications.
 
-The CLI's [live review](../../reference_validator/live.py) serves local diagnostics on loopback while metadata lookups run in the background. Interim results stay in source order and are read-only. Offline review skips all provider calls. The [review API](../../reference_validator/gui.py) exposes local errors, provider outcomes, and validation progress.
+The browser's submission check combines citation findings with local errors, DOI status, and duplicate citekeys. Citation checks compare keys in one supplied file with the input bibliography. Included `.aux` files and other bibliographies are outside that scope. Alias ambiguity blocks edits and suppresses coverage results while preserving independently unresolved keys. A read or parse error blocks edits and yields no citation findings beyond the error. [Citation checks](../../reference_validator/citations.py)
 
-Browser edits include the revision the client reviewed. The API rejects stale revisions and blocks edits on incomplete validation. Saving queued fills submits all selected eligible missing fields for one write. Existing-value conflicts and other selectable manual proposals require an explicit per-field save from a selected provider. Rejections affect only the review session. Undo restores a saved field through the writer or returns a rejected field to review.
+The CLI's [live review](../../reference_validator/live.py) serves local diagnostics on loopback while metadata lookups run in the background. Interim results stay in source order and are read-only. Offline review skips all provider calls. The [review API](../../reference_validator/gui.py) exposes source locations for duplicates, provider outcomes, and validation progress. A retry reruns worker or provider failures and retains completed results.
 
-CLI updates, GUI saves, and restores use the same writer. It checks input and destination snapshots, patches exact source spans, reparses the candidate, and atomically replaces the destination. Stale files and ambiguous source spans block saves. The GUI advances saved state after the writer succeeds.
+Browser edits include the revision the client reviewed. The API rejects stale revisions and blocks edits on ambiguous source or incomplete validation. The client can queue fills across all matches or the whole bibliography. Saving the queue submits all selected eligible missing fields for one write. Existing-value conflicts and other selectable manual proposals require an explicit per-field save from a selected provider. Rejections affect only the review session. Undo of saved changes can restore a batch together. Undo of rejection returns the proposal to review.
+
+CLI updates, GUI saves, and restores use the same writer. It checks input and destination snapshots, patches exact source spans, reparses the candidate, and atomically replaces the destination. GUI previews use the same patch and checks. The unified diff compares the candidate with the destination's current contents, or with the input when the destination is new. Confirming uses the current revision and rechecks the snapshots. The GUI advances saved state after the writer succeeds.
+
+The draft store uses an opaque review identity derived from source and destination paths and contents and validation mode. With browser storage and Web Locks available, a lock serializes draft decisions and review edits across tabs on the same origin. A bounded history records opaque review identities and a sequence number for acknowledged edits. This lets tabs detect a stale review when its revision advances, even if the destination bytes are identical.
+
+Draft recovery depends on browser storage and Web Locks. If either is unavailable, the active tab can continue in memory. Resuming requires an explicit action and rechecks eligibility and proposal identity. File writes still require separate confirmation. [Draft store](../../frontend/src/drafts.ts)
 
 ## Verification
 
@@ -78,7 +84,7 @@ PY
 
 The [test workflow](../../.github/workflows/tests.yml) also builds a wheel, installs it into a clean environment, and exercises the console command, module invocation, and public imports. Fixture results establish the tested behavior. Live provider coverage and real-world match rates depend on the bibliographies and provider responses.
 
-See the [GUI verification procedure](../rules/gui_verification.md) for startup and review checks.
+See the [GUI verification procedure](../rules/gui_verification.md) for startup checks. Use the [manuscript review checklist](../superpowers/plans/2026-12-20-manuscript-review.md) for queue, preview, retry, draft, and submission verification.
 
 ## Changes and distribution
 

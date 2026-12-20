@@ -6,13 +6,14 @@
   import type { Entry } from "./api.ts";
   import { badge, pageSize, pageStart } from "./review.ts";
 
-  let { results, position, scrollRequest, select, query, queuedKeys, move, search, clear, searchBox = $bindable() }: {
+  let { results, position, scrollRequest, select, query, queuedKeys, deferredKeys, move, search, clear, searchBox = $bindable() }: {
     results: Entry[];
     position: number;
     scrollRequest: { index: number };
     select: (position: number) => void;
     query: string;
     queuedKeys: Set<string>;
+    deferredKeys: Set<string>;
     move: (position: number) => void;
     search: (query: string) => void;
     clear: () => void;
@@ -20,7 +21,24 @@
   } = $props();
 
   const start = $derived(pageStart(scrollRequest.index, results.length));
+  const tabStop = $derived(position >= start && position < start + pageSize ? position : start);
   let list: HTMLElement;
+
+  /** Keep a single focusable entry, leaving mobile focus to the detail pane when hidden. */
+  export function focusSelection() {
+    if (!list.clientHeight) return false;
+    const current = list.querySelector<HTMLButtonElement>('[aria-current="true"]');
+    current?.focus({ preventScroll: true });
+    current?.scrollIntoView({ block: "nearest" });
+    return !!current;
+  }
+
+  $effect(() => {
+    // Keep a focused row synchronized when a filter removes a just-reviewed entry.
+    position;
+    if (list.contains(document.activeElement)) focusSelection();
+  });
+
   $effect(() => {
     // Passive refreshes can change an entry's position. Only explicit requests move the list.
     scrollRequest;
@@ -51,9 +69,8 @@
           if (event.key === "Escape") {
             event.preventDefault();
             search("");
-            searchBox?.blur();
-          } else if (event.key === "Enter") {
-            searchBox?.blur();
+          } else if (event.key === "Enter" && !event.isComposing) {
+            event.preventDefault();
             move(position);
           }
         }}/>
@@ -64,6 +81,7 @@
     {#each results.slice(start, start + pageSize) as entry, index}
       {const state = $derived(badge(entry))}
       <button type="button" data-entry={entry.key} class="library-entry" aria-current={start + index === position}
+        tabindex={start + index === tabStop ? 0 : -1}
         onclick={() => move(start + index)}>
         <span class="row">
           <code title={entry.key}>{entry.key}</code>
@@ -72,6 +90,9 @@
         <span class="preview">{entry.title || "Untitled reference"}</span>
         {#if queuedKeys.has(entry.key)}
           <span class="queued">Queued</span>
+        {/if}
+        {#if deferredKeys.has(entry.key)}
+          <span class="queued">Deferred</span>
         {/if}
       </button>
     {:else}

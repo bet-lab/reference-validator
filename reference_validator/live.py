@@ -18,7 +18,11 @@ __all__ = ["create_live_app", "run_live_gui"]
 
 
 def create_live_app(
-    validator: BibTeXValidator, *, max_workers: int = 30, show_progress: bool = False
+    validator: BibTeXValidator,
+    *,
+    max_workers: int = 30,
+    show_progress: bool = False,
+    citations: Optional[dict] = None,
 ) -> FastAPI:
     """Own a single validation run and switch atomically to its editable review.
 
@@ -57,7 +61,7 @@ def create_live_app(
             )
             if stop.is_set():
                 return
-            review = create_gui_app(validator, results, require_revision=True)
+            review = create_gui_app(validator, results, require_revision=True, citations=citations)
             count = total
         except Exception as error:
             if stop.is_set():
@@ -76,7 +80,7 @@ def create_live_app(
                 "total": total,
                 "error": "Validation stopped unexpectedly. Check the terminal and restart review.",
             }
-            review = create_gui_app(validator, stopped, progress=progress)
+            review = create_gui_app(validator, stopped, progress=progress, citations=citations)
         with lock:
             final = review
             preview = None
@@ -94,7 +98,7 @@ def create_live_app(
                     return preview
                 records = tuple(rows)
                 progress = {"running": True, "completed": completed, "total": total}
-            view = create_gui_app(validator, records, progress=progress)
+            view = create_gui_app(validator, records, progress=progress, citations=citations)
             with lock:
                 if final is not None:
                     return final
@@ -145,8 +149,15 @@ def create_live_app(
 
 
 def run_live_gui(
-    validator: BibTeXValidator, port: int, *, max_workers: int, show_progress: bool
+    validator: BibTeXValidator,
+    port: int,
+    *,
+    max_workers: int,
+    show_progress: bool,
+    citations: Optional[dict] = None,
 ) -> int:
-    """Launch the CLI's live review using the same loopback server as static reviews."""
-    app = create_live_app(validator, max_workers=max_workers, show_progress=show_progress)
+    """Launch a loopback review with one citation check shared by all snapshots."""
+    app = create_live_app(
+        validator, max_workers=max_workers, show_progress=show_progress, citations=citations
+    )
     return serve_gui(app, port)

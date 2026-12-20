@@ -64,10 +64,12 @@
     </div>
     <div class="actions">
       {#if queued}
-        <button type="button" disabled={busy} onclick={() => undo(queued)}>Undo</button>
+        <button type="button" disabled={busy} onclick={() => undo(queued)}>Remove from queue</button>
       {:else if saved || rejected}
         <button type="button" disabled={locked} title={saved ? "Restore original value in file" : "Undo rejection"}
-          onclick={() => edit({ entry_key: detail.entry_key, field }, `Restored ${detail.entry_key} · ${field}.`)}>Undo</button>
+          onclick={() => edit({ restores: [{ entry_key: detail.entry_key, field }] }, `Restored ${detail.entry_key} · ${field}.`)}>
+          {saved ? "Restore original" : "Undo rejection"}
+        </button>
       {:else}
         <button type="button" disabled={locked} onclick={() => edit({ entry_key: detail.entry_key, rejected_fields: [field] }, `Rejected ${detail.entry_key} · ${field}.`)}>Reject</button>
         {#if manual}

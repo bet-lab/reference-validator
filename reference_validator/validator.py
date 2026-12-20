@@ -96,14 +96,17 @@ class BibTeXValidator(ProviderMixin, SchemaMixin):
         update_bib: bool = False,
         delay: float = 1.0,
         offline: bool = False,
+        *,
+        citation_file: Optional[Path] = None,
     ):
+        """Load the bibliography and protect any compiled citation file from replacement."""
         self.bib_file = Path(bib_file)
         self.output_file = Path(output_file) if output_file else self.bib_file
         self.update_bib = update_bib
         self.offline = offline
         self._compile_schemas()
         self._init_providers(delay)
-        self._source = Bibliography(self.bib_file, self.output_file)
+        self._source = Bibliography(self.bib_file, self.output_file, citations=citation_file)
         self.db = self._source.db
         self.issues = self._source.issues
         # All proposals, including those revisited after a save, refer to the
@@ -113,6 +116,16 @@ class BibTeXValidator(ProviderMixin, SchemaMixin):
         self.applied: Dict[str, Dict[str, str]] = {}
         self._lock = RLock()
         self._validated_results: Optional[List[ValidationResult]] = None
+        self._max_workers = 30
+
+    def review_key(self) -> str:
+        """Return a stable scope for review choices without waiting for live validation."""
+        return self._source.review_key(offline=self.offline)
+
+    def check_current(self) -> None:
+        """Refuse a stale review if the source or expected destination changed on disk."""
+        with self._lock:
+            self._source.check_current()
 
     def lint_entry(self, entry: Dict, index: int = 0) -> ValidationResult:
         """Build the local part of one result without consulting a provider."""
@@ -180,13 +193,47 @@ class BibTeXValidator(ProviderMixin, SchemaMixin):
             validated = deepcopy(results)
             if cancel is not None and cancel.is_set():
                 raise CancelledError()
+            self._max_workers = max_workers
             self.results = results
             self._validated_results = validated
             return results
 
-    def _collect_entries(self, show_progress, max_workers, on_result, cancel):
+    def retry_failed(self) -> List[ValidationResult]:
+        """Retry failed records of an online review using the original worker limit.
+
+        Publish a fresh generation only after every retry finishes. Other records
+        retain their evidence even if another provider attempt is still needed.
+        """
+        with self._lock:
+            if self.offline:
+                raise SourceError("Cannot retry provider lookups in offline mode.")
+            previous = self._validated_snapshot()
+            failed = [
+                index
+                for index, record in enumerate(previous)
+                if record.failed or any(e.status == "failed" for e in record.evidence.values())
+            ]
+            if not failed:
+                raise SourceError("There are no failed lookups to retry.")
+            self._source.check_current()
+            replacements = self._collect_entries(False, self._max_workers, None, None, failed)
+            results = deepcopy(previous)
+            for index, replacement in zip(failed, replacements):
+                results[index] = replacement
+            validated = deepcopy(results)
+            self._source.check_current()
+            if self._validated_snapshot() is not previous:
+                raise SourceError("Validation changed during retry. Reload the review.")
+            self.results = results
+            self._validated_results = validated
+            return results
+
+    def _collect_entries(self, show_progress, max_workers, on_result, cancel, indices=None):
         """Keep worker completion independent of the source order used for saving."""
         total = len(self._entries)
+        retain_lint = on_result is not None or indices is not None
+        if indices is None:
+            indices = range(total)
 
         def check(index):
             """Skip queued work on shutdown and keep local diagnostics on lookup errors."""
@@ -197,7 +244,7 @@ class BibTeXValidator(ProviderMixin, SchemaMixin):
                 return self.validate_entry(dict(entry), index=index, total=total)
             except Exception as exc:
                 result = ValidationResult(entry["ID"], entry.get("ENTRYTYPE", "misc"))
-                if on_result is not None:
+                if retain_lint:
                     try:
                         result = self.lint_entry(entry, index)
                     except Exception:
@@ -210,7 +257,7 @@ class BibTeXValidator(ProviderMixin, SchemaMixin):
 
         results = {}
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
-            jobs = {pool.submit(check, i): i for i in range(total)}
+            jobs = {pool.submit(check, i): i for i in indices}
             for job in as_completed(jobs) if on_result is not None else jobs:
                 if cancel is not None and cancel.is_set():
                     for pending in jobs:
@@ -224,7 +271,7 @@ class BibTeXValidator(ProviderMixin, SchemaMixin):
                     on_result(index, deepcopy(result))
                 if show_progress:
                     print(f"[{len(results)}/{total}] {result.entry_key}", file=sys.stderr)
-        return [results[i] for i in range(total)]
+        return [results[i] for i in indices]
 
     def _review_generation(self, results):
         """Identify the run by its original records, even for a shallow list copy.
@@ -239,15 +286,20 @@ class BibTeXValidator(ProviderMixin, SchemaMixin):
             return None
         return self._validated_results
 
-    def _checked_results(self) -> Dict[str, ValidationResult]:
+    def _validated_snapshot(self) -> List[ValidationResult]:
+        """Reject stale public results before using private evidence to retry or save."""
         if self.issues:
             raise SourceError("Cannot edit bibliography: " + "; ".join(self.issues))
         if self._validated_results is None or len(self.results) != len(self._entries):
             raise SourceError("Validate the complete bibliography before saving")
         if self.results != self._validated_results:
             raise SourceError("Validation results changed. Validate again before saving.")
+        return self._validated_results
+
+    def _checked_results(self) -> Dict[str, ValidationResult]:
+        """Authorize edits only for a complete, unambiguous validation generation."""
         by_key = {}
-        for entry, result in zip(self._entries, self._validated_results):
+        for entry, result in zip(self._entries, self._validated_snapshot()):
             key = entry["ID"]
             if result.failed or result.entry_key != key or key in by_key:
                 raise SourceError(f"Incomplete or ambiguous validation for {key}")
@@ -255,6 +307,51 @@ class BibTeXValidator(ProviderMixin, SchemaMixin):
                 raise SourceError(f"Incomplete provider lookup for {key}")
             by_key[key] = result
         return by_key
+
+    def _pending_changes(
+        self,
+        accepted: Dict[str, Dict[str, str]],
+        restored: Optional[Dict[str, List[str]]] = None,
+    ) -> Dict[str, Dict[str, str]]:
+        """Resolve authorized choices and restores under the caller's validation lock."""
+        results = self._checked_results()
+        pending = {key: values.copy() for key, values in self.applied.items()}
+        for key, names in (restored or {}).items():
+            for name in names:
+                if name not in pending.get(key, {}) or name in accepted.get(key, {}):
+                    raise SourceError(f"Cannot restore {key}.{name}")
+                del pending[key][name]
+                if not pending[key]:
+                    del pending[key]
+
+        count = sum(len(fields) for fields in accepted.values())
+        for key, fields in accepted.items():
+            if key not in results or results[key].decision.status != "confirmed":
+                raise SourceError(f"No confirmed match for {key}")
+            result = results[key]
+            for name, source in fields.items():
+                choices = (
+                    p
+                    for p in result.decision.proposals
+                    if p.field == name and (source == "" or p.source == source)
+                )
+                proposal = next(choices, None)
+                if not proposal or not proposal.selectable:
+                    raise SourceError(f"No selectable proposal for {key}.{name}")
+                if count > 1 and (proposal.original or not proposal.automatic):
+                    raise SourceError(f"Review {key}.{name} individually")
+                pending.setdefault(key, {})[name] = proposal.value
+
+        return pending
+
+    def preview_changes(
+        self,
+        accepted: Dict[str, Dict[str, str]],
+        restored: Optional[Dict[str, List[str]]] = None,
+    ) -> str:
+        """Return the same checked edits as save, without writing or accepting any."""
+        with self._lock:
+            return self._source.preview(self._pending_changes(accepted, restored))
 
     def apply_changes(
         self,
@@ -267,34 +364,7 @@ class BibTeXValidator(ProviderMixin, SchemaMixin):
         fields require a single, individual selection on a confirmed work.
         """
         with self._lock:
-            results = self._checked_results()
-            pending = {key: values.copy() for key, values in self.applied.items()}
-            for key, names in (restored or {}).items():
-                for name in names:
-                    if name not in pending.get(key, {}) or name in accepted.get(key, {}):
-                        raise SourceError(f"Cannot restore {key}.{name}")
-                    del pending[key][name]
-                    if not pending[key]:
-                        del pending[key]
-
-            count = sum(len(fields) for fields in accepted.values())
-            for key, fields in accepted.items():
-                if key not in results or results[key].decision.status != "confirmed":
-                    raise SourceError(f"No confirmed match for {key}")
-                result = results[key]
-                for name, source in fields.items():
-                    choices = (
-                        p
-                        for p in result.decision.proposals
-                        if p.field == name and (source == "" or p.source == source)
-                    )
-                    proposal = next(choices, None)
-                    if not proposal or not proposal.selectable:
-                        raise SourceError(f"No selectable proposal for {key}.{name}")
-                    if count > 1 and (proposal.original or not proposal.automatic):
-                        raise SourceError(f"Review {key}.{name} individually")
-                    pending.setdefault(key, {})[name] = proposal.value
-
+            pending = self._pending_changes(accepted, restored)
             saved = self._source.apply(pending)
             self.db = saved
             self.applied = pending
@@ -305,7 +375,7 @@ class BibTeXValidator(ProviderMixin, SchemaMixin):
             results = self._checked_results()
             if entry_key is not None and entry_key not in results:
                 raise SourceError(f"Unknown entry: {entry_key}")
-            accepted = {}
+            accepted: Dict[str, Dict[str, str]] = {}
             for key, result in results.items():
                 if entry_key is not None and key != entry_key:
                     continue

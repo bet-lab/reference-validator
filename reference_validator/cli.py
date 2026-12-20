@@ -7,7 +7,7 @@ from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 from typing import Optional, Sequence
 
-from .citations import check_citations
+from .citations import check_citations, review_citations
 from .reports import effective_report_path, render_report, report_data
 from .source import check_paths, prepare_report
 from .validator import BibTeXValidator
@@ -79,8 +79,8 @@ def _check_options(args: argparse.Namespace) -> None:
         raise ValueError("--port must be between 1 and 65535")
     if args.gui and args.update:
         raise ValueError("--gui cannot be combined with --update")
-    if args.gui and (args.json or args.report or args.strict or args.citations):
-        raise ValueError("--gui cannot be combined with --json, --report, --strict or --citations")
+    if args.gui and (args.json or args.report or args.strict):
+        raise ValueError("--gui cannot be combined with --json, --report or --strict")
     if args.output is not None and not (args.update or args.gui):
         raise ValueError("--output requires --update or --gui")
     if args.citations and args.citations.suffix.lower() not in (".aux", ".bcf"):
@@ -91,21 +91,10 @@ def _check_destinations(
     source: Path, output: Optional[Path], report: Optional[Path], citations: Optional[Path]
 ) -> None:
     """Validate effective destinations and protect both supplied input files."""
-    check_paths(source, output, report)
+    check_paths(source, output, report, citations=citations)
     for label, destination in (("output bibliography", output), ("report", report)):
-        if destination is None:
-            continue
-        if not destination.parent.is_dir():
+        if destination is not None and not destination.parent.is_dir():
             raise ValueError(f"The {label} parent directory does not exist: {destination.parent}")
-        if citations is None:
-            continue
-        try:
-            same_path = citations.resolve() == destination.resolve()
-            same_file = same_path or citations.samefile(destination)
-        except FileNotFoundError:
-            same_file = False
-        if same_file:
-            raise ValueError(f"The {label} cannot overwrite the citation file: {citations}")
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -118,7 +107,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     source = args.bib_file
     output = args.output
-    if args.update and output is None:
+    if (args.update or (args.gui and args.citations is not None)) and output is None:
         output = source
     try:
         _check_options(args)
@@ -138,6 +127,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 update_bib=args.update,
                 delay=args.delay,
                 offline=args.offline,
+                citation_file=args.citations,
             )
             if args.gui:
                 from .live import run_live_gui
@@ -147,6 +137,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     args.port,
                     show_progress=not args.no_progress,
                     max_workers=args.workers,
+                    citations=(
+                        review_citations(args.citations, validator.db.entries)
+                        if args.citations is not None
+                        else None
+                    ),
                 )
             validator.validate_all(show_progress=not args.no_progress, max_workers=args.workers)
             citations = None
