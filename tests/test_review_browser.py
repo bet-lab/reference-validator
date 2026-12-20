@@ -174,6 +174,32 @@ class ReviewBrowserTests(unittest.TestCase):
         expect(conflict).to_be_visible()
         self.assertFalse(self.destination.exists())
 
+    def test_queue_in_old_tab_is_refused_after_save_empties_the_draft(self):
+        """Saving the only queued field must invalidate a second tab with the same empty draft."""
+        first = self.open_review()
+        other = first.context.new_page()
+        other.goto(ORIGIN + "/")
+        other.get_by_role("button", name=re.compile(SECOND_TITLE)).click()
+        expect(other.get_by_role("heading", name=SECOND_TITLE)).to_be_visible()
+        queue = other.get_by_role("button", name="Queue", exact=True)
+        expect(queue).to_be_enabled()
+        self.detail.get_by_role("button", name="Queue", exact=True).click()
+        first.get_by_role("button", name=re.compile(r"^Save queued\b")).click()
+        first.get_by_role("button", name="Confirm save").click()
+        expect(first.get_by_role("button", name="Undo save")).to_be_enabled()
+
+        queue.click()
+        conflict = other.get_by_role("alert").filter(has_text="another tab")
+        expect(conflict).to_be_visible()
+        expect(other.get_by_role("button", name="Show all queued")).to_have_count(0)
+        conflict.get_by_role("button", name="Reload").click()
+        other.get_by_role("button", name=re.compile(SECOND_TITLE)).click()
+        queue.click()
+        expect(other.get_by_role("status").filter(has_text="1 field in 1 reference")).to_be_visible()
+        other.reload()
+        expect(other.get_by_role("status").filter(has_text="1 queued field")).to_be_visible()
+        self.assertNotIn(b"volume = {9}", self.destination.read_bytes())
+
     def test_same_line_duplicate_rows_have_independent_positions(self):
         """A duplicate on the same line must not trap J or redirect a submission finding."""
         repeated = SOURCE.replace("@article{ventilation,", "@article{demand,").replace("\n", " ")

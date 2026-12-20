@@ -1,6 +1,6 @@
 # Manuscript review implementation
 
-The user approved implementation on 20 December 2026 against `9e1919f`. UI merge approval is pending. [Approved scope](../specs/2026-12-20-manuscript-review.md)
+The user approved implementation on 20 December 2026 against `9e1919f`. [Approved scope](../specs/2026-12-20-manuscript-review.md)
 
 | Role | Authority |
 | --- | --- |
@@ -10,11 +10,17 @@ The user approved implementation on 20 December 2026 against `9e1919f`. UI merge
 
 ## Implementation and verification checklist
 
-- [ ] Queue across multiple filtered pages and across the library. Change the filter, reveal all queued entries, and confirm the save still covers the intended selection. Inspect the destination in both write modes.
-- [ ] Exercise batch, per-field, and grouped undo previews with disposable inputs. Check in-place, new output, and existing output diffs against the bytes written. Cancel and race a stale revision or file change to verify refusal without changes to the destination or pending choices.
-- [ ] Confirm duplicates appear under errors with side-by-side source declarations and original line numbers. Reject writes on duplicate keys.
-- [ ] Stub worker and provider failures and retry. Verify only failed entries rerun, source ordering stays stable, and mutations remain locked during retry or if a failure remains.
-- [ ] Exercise keyboard focus, list and detail navigation, dialog dismissal, and notice undo. Verify a rejection can be undone without a disk write. Check access to review tools and return to the selected entry on a narrow viewport.
-- [ ] Start the installed GUI with one compiled `.aux` and one `.bcf` in separate reviews. Check aliases, undefined keys, wildcard handling, artifact-scoped unused entries, and edit refusal with a malformed or unreadable artifact. Check the submission dialog with DOI findings, errors, and duplicates. Verify it leaves entries intact.
-- [ ] Reload and restart the same origin to verify explicit draft resume for queue, rejections, and deferrals. Check changed paths, contents, mode, and proposals. Resume matching choices only and verify no file write.
-- [ ] Run the offline Python and frontend checks, regenerate the shipped assets, and build the Sphinx guide with warnings treated as errors. Use the normal command path and show the rendered UI for approval before merge.
+These checks were completed locally at `00b5e2b`. Rerun the affected checks after later changes.
+
+- [x] Queued across filtered pages and across the library. The filtering fixture contained 181 entries, with 90 matches and 91 excluded. Changed the filter, revealed the full queue, and confirmed the intended save scope and destination in both write modes.
+- [x] Exercised batch, per-field, and grouped undo previews. Compared in-place, new output, and existing output diffs against the resulting bytes. Checked cancellation and refusal when another tab advanced the revision or a file changed on disk.
+- [x] Confirmed that Errors shows duplicate source declarations with their original line numbers and that duplicate keys block writes.
+- [x] Retried stubbed worker and provider failures. Confirmed that retry reruns only failed entries, preserves source order, and leaves mutations locked during retry or while failures remain.
+- [x] Checked keyboard focus, list and detail navigation, dialog dismissal, and notice undo. Verified rejection undo without a disk write. In Chrome, checked review controls at viewport widths of 390, 768, 1024, and 1440 pixels, including return to the selected list entry on a phone.
+- [x] Started the installed GUI separately with a compiled `.aux` and a compiled `.bcf`. Checked aliases, undefined keys, wildcard handling, absence from the supplied file, and edit refusal on a malformed or unreadable file. Checked DOI findings, errors, and duplicates in the submission dialog and verified that the dialog leaves entries intact.
+- [x] Reloaded and restarted at the same browser origin to verify explicit draft resume for queued fills, rejections, and deferrals. Checked changes to paths, contents, mode, and proposals. Verified that resume restores matching choices without writing files.
+- [x] Ran the offline Python and frontend checks, regenerated the shipped assets, and built the Sphinx guide with warnings treated as errors. Verified the CLI and GUI from an isolated wheel install and shared the rendered UI comparison.
+
+## Pre-merge UI approval
+
+Obtain the user's approval of the rendered UI comparison before merging UI changes.

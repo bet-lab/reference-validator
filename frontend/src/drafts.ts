@@ -8,6 +8,27 @@ const opaqueKey = /^[0-9a-f]{64}$/i;
 const lifetime = 30 * 24 * 60 * 60 * 1000;
 const maxDrafts = 8;
 const maxLength = 256 * 1024; // UTF-16 code units per snapshot.
+const historyKey = `${prefix}migrations`;
+const historyLimit = 64;
+const history = v.strictObject({
+  sequence: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
+  sources: v.pipe(v.array(v.pipe(v.string(), v.regex(opaqueKey))), v.maxLength(historyLimit)),
+});
+type History = v.InferOutput<typeof history>;
+
+/** An empty draft can look unchanged after a file save. Track the source of each key migration. */
+function migrations(): History {
+  const raw = localStorage.getItem(historyKey);
+  if (raw && raw.length <= 8192) {
+    try {
+      const parsed = v.safeParse(history, JSON.parse(raw), { abortEarly: true });
+      if (parsed.success) return parsed.output;
+    } catch {
+      // Invalid metadata cannot authorize a write or prevent reading an independent draft.
+    }
+  }
+  return { sequence: 0, sources: [] };
+}
 
 const name = v.pipe(v.string(), v.nonEmpty());
 const choice = { entry_key: name, field: name, signature: name };
@@ -177,6 +198,7 @@ export class DraftUnavailable {
 export class DraftSession {
   #key: string;
   #expected: string | null | undefined;
+  #sequence = 0;
   readonly draft: Draft | null;
 
   /** Read and validate the very same bytes that will guard subsequent updates and discard. */
@@ -185,6 +207,7 @@ export class DraftSession {
     this.draft = null;
     if (!opaqueKey.test(review.storage_key)) return;
     try {
+      this.#sequence = migrations().sequence;
       this.#expected = localStorage.getItem(this.#key);
       this.draft = readDraft(review, this.#expected);
     } catch {
@@ -193,10 +216,21 @@ export class DraftSession {
     }
   }
 
+  /** A tab older than the bounded history must reload instead of guessing which keys moved. */
+  #stale({ sequence, sources }: History) {
+    const count = sequence - this.#sequence;
+    return (
+      count < 0 ||
+      count > sources.length ||
+      sources.slice(0, count).includes(this.#key.slice(prefix.length)) ||
+      localStorage.getItem(this.#key) !== this.#expected
+    );
+  }
+
   /** Detect stale decisions before submitting an irreversible server action. */
   changed(): boolean {
     try {
-      return this.#expected !== undefined && this.#expected !== localStorage.getItem(this.#key);
+      return this.#expected !== undefined && this.#stale(migrations());
     } catch {
       return false;
     }
@@ -214,11 +248,19 @@ export class DraftSession {
       return await navigator.locks.request(prefix, () => {
         if (this.#expected === undefined) return new DraftUnavailable();
         const moving = key !== this.#key;
-        if (
-          localStorage.getItem(this.#key) !== this.#expected ||
-          (moving && localStorage.getItem(key) !== null)
-        )
+        const recent = migrations();
+        if (this.#stale(recent) || (moving && localStorage.getItem(key) !== null))
           return new DraftConflict();
+        if (moving) {
+          // Publish before retiring the old draft, including when both drafts are empty.
+          recent.sequence++;
+          recent.sources = [this.#key.slice(prefix.length), ...recent.sources].slice(
+            0,
+            historyLimit,
+          );
+          localStorage.setItem(historyKey, JSON.stringify(recent));
+        }
+        this.#sequence = recent.sequence;
         const raw = decisions ? encode(review, decisions) : null;
         if (raw === null) localStorage.removeItem(key);
         else {

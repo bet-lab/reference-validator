@@ -207,51 +207,62 @@ export function preflight(review: Review): Preflight {
       id: "citations",
       severity: "unchecked",
       title: "Manuscript citations",
-      summary: "No citation file was supplied, so cited and unused keys were not compared.",
+      summary: "No citation file was supplied.",
       guidance:
         "Compile the manuscript, then restart the validator with --citations and its .aux or .bcf file.",
       items: [],
     });
   } else if (citations.error) {
+    // Read and parse errors discard all keys. Alias ambiguity preserves the parsed keys.
+    const ambiguous = citations.keys.length > 0;
     add({
       id: "citations",
       severity: "block",
-      title: "Citation file not read",
+      title: ambiguous ? "Ambiguous citation aliases" : "Citation file not read",
       summary: citations.error,
-      guidance: `Check ${citations.file}, recompile the manuscript if needed and restart the validator.`,
+      guidance: ambiguous
+        ? `Check the ids fields in the .bib file, then restart the validator with the recompiled ${citations.file}.`
+        : `Check ${citations.file}, recompile the manuscript if needed and restart the validator.`,
       items: [],
     });
-  } else {
+  }
+  if (citations) {
     check(
       "undefined",
       "block",
       "Cited but not in the bibliography",
       citations.undefined.map((key) => ({ key, note: "No matching entry" })),
-      `${plural(citations.undefined.length, "citekey")} cited in the manuscript ${citations.undefined.length === 1 ? "has" : "have"} no entry.`,
-      "Add the missing entry to the .bib file or correct the citekey in the manuscript.",
-      `All ${plural(citations.keys.length, "cited key")} resolve to the bibliography.`,
+      `${plural(citations.undefined.length, "citekey")} in ${citations.file} ${citations.undefined.length === 1 ? "has" : "have"} no match in this bibliography.`,
+      "Check the other .bib files used by the manuscript, then add each missing entry or correct its citekey where needed.",
+      citations.error
+        ? undefined
+        : `Every citekey recorded in ${citations.file} resolves to this bibliography.`,
     );
+  }
+  if (citations && !citations.error) {
     if (citations.wildcard) {
       add({
         id: "unused",
         severity: "unchecked",
-        title: "Unused entries",
-        summary: "The manuscript uses \\nocite{*}, which includes every entry.",
-        guidance: "Remove \\nocite{*} and recompile to find entries that are never cited.",
+        title: "Citation coverage",
+        summary: `${citations.file} contains a wildcard that includes every entry.`,
+        guidance:
+          "To check which entries are cited explicitly, compile without the wildcard and review the resulting citation file.",
         items: [],
       });
     } else {
       check(
         "unused",
         "review",
-        "Never cited",
+        "Not found in this citation file",
         citations.unused.map((key) => {
           const entry = known.get(key);
-          return entry ? located(entry, "Not cited") : { key, note: "Not cited" };
+          const note = "Not found in this citation file";
+          return entry ? located(entry, note) : { key, note };
         }),
-        `${plural(citations.unused.length, "entry", "entries")} in the bibliography ${citations.unused.length === 1 ? "is" : "are"} not cited.`,
-        "Cite the entry where it belongs or remove it if the bibliography must list only cited works.",
-        "Every entry is cited in the manuscript.",
+        `${plural(citations.unused.length, "entry", "entries")} in this bibliography ${citations.unused.length === 1 ? "is" : "are"} absent from ${citations.file}.`,
+        "Before removing an entry, check any child .aux files and other documents that use this bibliography.",
+        `Every entry in this bibliography is cited in ${citations.file}.`,
       );
     }
     // Biblatex resolves an ids alias to its entry, so it is neither a key nor undefined.
@@ -262,7 +273,7 @@ export function preflight(review: Review): Preflight {
         id: "aliases",
         severity: "pass",
         title: "Cited through aliases",
-        summary: `${plural(aliases.length, "citekey")} matched an entry's ids field.`,
+        summary: `${plural(aliases.length, "citekey")} in ${citations.file} matched an entry's ids field.`,
         guidance: "",
         items: aliases.map((key) => ({ key, note: "Alias" })),
       });

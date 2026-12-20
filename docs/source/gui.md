@@ -29,7 +29,7 @@ Select a reference to inspect its local diagnostics, match rationale, field prop
 | **Queued** | Entries with unsaved fills. |
 | **Deferred** | Entries marked for later review. |
 
-Use **Errors** to find duplicate citekeys. Select a duplicate to compare the declarations' titles, authors, years, and DOIs side by side with their input line numbers. Correct duplicate keys in the bibliography and restart the review before saving changes.
+Use **Errors** to find duplicate citekeys. Select a duplicate to compare the declarations' titles, authors, years, and DOIs with their input line numbers. Correct duplicate keys in the bibliography and restart the review before saving changes.
 
 Some findings have no selectable correction. Inspect the rationale and provider outcomes to see why a change is unavailable. If a worker or provider check fails, use **View errors** to see affected entries and **Retry failed** to check them again. Completed entries keep their results and order. Saves and proposal decisions remain locked until validation completes without failures.
 
@@ -40,17 +40,17 @@ Some findings have no selectable correction. Inspect the rationale and provider 
 - In-place saves compare against the current input. A separate output that already exists is compared against its current contents, so the diff shows what will be replaced. For a new output, the diff compares against the input bibliography.
 - Use **Undo save** in the confirmation notice to review and confirm a new diff. Undoing a batch restores its saved fields together. **Restore original** restores one saved field. **Undo rejection** returns a dismissed proposal to review without writing the bibliography.
 
-Queueing and previewing leave the files untouched. If the review changes in another tab, reload to get the current revision. If the input or destination changes on disk, restart validation. A refused batch leaves the destination and queue as they were.
+Queueing and previewing leave the files untouched. If another tab changes the saved draft, saves the bibliography, or undoes a save, reload when prompted before continuing. Reloading discards unsaved choices in the stale tab. If the input or destination changes on disk, restart validation. A refused batch leaves the destination and queue as they were.
 
 On a narrow screen, choose **Checks** in the header to open submission checks. The queue controls appear below the header when there are eligible or queued fields. Choose **List** to return from a reference to the list.
 
 ## Checking a Manuscript
 
-Compile the manuscript, then pass its `.aux` or `.bcf` file with `--citations`. Open the submission check to review bibliography errors, DOI status, duplicate citekeys, and manuscript findings together. Undefined citations identify keys in the artifact that could not be resolved against this bibliography. Unused entries are scoped to the supplied artifact and bibliography. A wildcard such as `\nocite{*}` suppresses unused-entry findings while the review continues to check explicit keys.
+Compile the manuscript, then pass its `.aux` or `.bcf` file with `--citations`. Open the submission check to review bibliography errors, DOI status, duplicate citekeys, and citation findings together. A missing citekey appears in the supplied file and has no match in this bibliography. A wildcard such as `\nocite{*}` includes the whole bibliography while the review still checks explicit keys.
 
-Biber `.bcf` and biblatex `.aux` records resolve aliases in the bibliography's `ids` fields. If a cited alias belongs to several entries, the review names them, withholds the unused list, and locks edits. Keep the alias on the intended entry only, then recompile the manuscript and reopen the review.
+Biber `.bcf` and biblatex `.aux` records resolve aliases in the bibliography's `ids` fields. If a cited alias belongs to several entries, the review names the entries and still reports independently missing citekeys. Alias ambiguity locks edits and prevents a citation coverage result. Keep the alias on the intended entry only, then recompile the manuscript and reopen the review.
 
-The check reads a single artifact. Keys from other bibliographies can appear undefined, and keys from included `.aux` files are outside its coverage. An unreadable or malformed artifact locks edits. The submission check never deletes entries. See the [command-line citation check](usage.md#manuscript-checks-and-json) for artifact details.
+The check reads one citation file against one bibliography. Check whether a missing citekey is present in another `.bib` file used by the manuscript. Before removing an entry absent from the supplied file, check included `.aux` files and other documents that use the same bibliography. An unreadable or malformed citation file locks edits. The submission check never deletes entries. [Command-line citation check](usage.md#manuscript-checks-and-json)
 
 ## Resuming a Draft
 

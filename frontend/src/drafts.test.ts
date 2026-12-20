@@ -301,3 +301,43 @@ test("migration must preserve both another tab's old draft and any independent d
   assert.equal(readDraft(first), null);
   assert.deepEqual(readDraft(other)?.deferred, ["paper"]);
 });
+
+test("a migrated key invalidates tabs that first saw an empty draft, even after undo", async () => {
+  const initial = review(row());
+  const saved = { ...initial, storage_key: "2".repeat(64) };
+  const independent = { ...initial, storage_key: "3".repeat(64) };
+  const active = new DraftSession(initial);
+  const stale = new DraftSession(initial);
+  const separate = new DraftSession(independent);
+  const empty = { queue: [], deferred: [] };
+  const queued = { queue: [fill], deferred: [] };
+  assert.equal(await active.update(initial, queued), undefined);
+  assert.equal(await active.update(saved, empty), undefined);
+  assert.ok(stale.changed());
+  assert.ok((await stale.update(initial, queued)) instanceof DraftConflict);
+  assert.equal(await separate.update(independent, queued), undefined);
+
+  const beforeUndo = new DraftSession(saved);
+  assert.equal(await active.update(initial, empty), undefined);
+  assert.ok(beforeUndo.changed());
+  assert.ok(stale.changed());
+  assert.ok((await stale.update(initial)) instanceof DraftConflict);
+  const reopened = new DraftSession(initial);
+  assert.equal(reopened.changed(), false);
+  assert.equal(await reopened.update(initial, queued), undefined);
+  assert.deepEqual(readDraft(initial)?.queue, [fill]);
+});
+
+test("direct saves with no draft leave bounded migration history and invalidate old tabs", async () => {
+  const initial = review(row());
+  const stale = new DraftSession(initial);
+  const active = new DraftSession(initial);
+  for (let index = 2; index < 128; index++) {
+    const next = { ...initial, storage_key: index.toString(16).padStart(64, "0") };
+    assert.equal(await active.update(next, { queue: [], deferred: [] }), undefined);
+  }
+  assert.ok(stale.changed());
+  assert.equal(active.changed(), false);
+  assert.ok(localStorage.length <= 1);
+  assert.ok((localStorage.getItem(storageKey())?.length ?? Infinity) <= 8192);
+});

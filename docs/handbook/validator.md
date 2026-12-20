@@ -6,7 +6,7 @@ The validator checks a manuscript's BibTeX bibliography for missing or conflicti
 
 | Area | Source of truth |
 | --- | --- |
-| Manuscript citations and local edits | The supplied `.bib` file is the authority for citekeys and local values. The optional `.aux` or `.bcf` provides the keys used by the compiled manuscript. |
+| Manuscript citations and local edits | The supplied `.bib` file is the authority for citekeys and local values. The optional `.aux` or `.bcf` supplies the citation keys recorded in that file. |
 | Pending review | Validation and proposals refer to the original bibliography snapshot. The client holds the queue and deferrals. The server keeps rejections and applied choices for the current review. Browser-local drafts store resumable choices for a matching review. |
 | Published metadata | Providers supply evidence. The matching rules decide whether it identifies the cited publication and which field proposals are eligible. |
 | Runtime behavior | [The package](../../reference_validator/) implements validation, metadata lookups, and writes. The [compatibility module](../../validate_bibtex.py) exposes the public imports and CLI, and [packaging metadata](../../pyproject.toml) defines the installed command. |
@@ -18,7 +18,9 @@ The CLI and GUI use [`BibTeXValidator`](../../reference_validator/validator.py).
 
 The [provider layer](../../reference_validator/providers.py) records found, absent, failed, and skipped outcomes. It bounds requests per provider and caps attempts. In offline mode it skips every provider. The [matching rules](../../reference_validator/matching.py) require identifier confirmation and corroborating title, author, and year before allowing a proposal to be applied. Search can nominate an identifier for verification. A successful lookup can still point to a different publication or version.
 
-The default CLI invocation reports without writing the bibliography. The report writer applies the historical `bibtex_` filename prefix before checking for collisions. JSON is versioned and keeps progress and diagnostics on standard error. Strict mode uses the report's findings and incomplete classifications. [Citation checks](../../reference_validator/citations.py) compare keys in one supplied artifact with the input bibliography. The browser's submission check combines manuscript findings with local errors, DOI status, and duplicate citekeys. Unused entries are artifact-scoped findings. An artifact error blocks GUI edits.
+The default CLI invocation reports without writing the bibliography. The report writer applies the historical `bibtex_` filename prefix before checking for collisions. JSON is versioned and keeps progress and diagnostics on standard error. Strict mode uses the report's findings and incomplete classifications.
+
+The browser's submission check combines citation findings with local errors, DOI status, and duplicate citekeys. Citation checks compare keys in one supplied file with the input bibliography. Included `.aux` files and other bibliographies are outside that scope. Alias ambiguity blocks edits and suppresses coverage results while preserving independently unresolved keys. A read or parse error blocks edits and yields no citation findings beyond the error. [Citation checks](../../reference_validator/citations.py)
 
 The CLI's [live review](../../reference_validator/live.py) serves local diagnostics on loopback while metadata lookups run in the background. Interim results stay in source order and are read-only. Offline review skips all provider calls. The [review API](../../reference_validator/gui.py) exposes source locations for duplicates, provider outcomes, and validation progress. A retry reruns worker or provider failures and retains completed results.
 
@@ -26,7 +28,7 @@ Browser edits include the revision the client reviewed. The API rejects stale re
 
 CLI updates, GUI saves, and restores use the same writer. It checks input and destination snapshots, patches exact source spans, reparses the candidate, and atomically replaces the destination. GUI previews use the same patch and checks. The unified diff compares the candidate with the destination's current contents, or with the input when the destination is new. Confirming uses the current revision and rechecks the snapshots. The GUI advances saved state after the writer succeeds.
 
-The [draft store](../../frontend/src/drafts.ts) uses an opaque review identity derived from source and destination paths and contents and validation mode. It scopes queued, rejected, and deferred choices to the current browser origin. Resume requires an explicit action and rechecks eligibility and proposal identity. Resuming changes review state only. Saving requires a separate confirmation.
+The draft store uses an opaque review identity derived from source and destination paths and contents and validation mode. It scopes queued, rejected, and deferred choices to the current browser origin. A bounded history of recent draft migrations stores opaque identities and a sequence number so that stale tabs can prompt for a reload. Resume requires an explicit action and rechecks eligibility and proposal identity. Resuming changes review state only. Saving requires a separate confirmation. [Draft store](../../frontend/src/drafts.ts)
 
 ## Verification
 

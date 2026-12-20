@@ -183,6 +183,32 @@ test("undefined citekeys are not selectable, unused entries are", () => {
   );
 });
 
+test("entries absent from a root .aux are scoped to that file and may be cited elsewhere", () => {
+  const entries = [row("root"), row("chapter")];
+  const result = preflight(
+    snapshot(entries, {
+      citations: {
+        file: "main.aux",
+        keys: ["root"],
+        undefined: [],
+        unused: ["chapter"],
+        wildcard: false,
+        error: "",
+      },
+    }),
+  );
+  const unused = find(result.checks, "unused");
+  assert.match(unused.summary, /main\.aux/u);
+  assert.match(unused.guidance, /child \.aux files/u);
+  assert.match(unused.items[0]?.note ?? "", /citation file/u);
+  assert.match(find(result.checks, "undefined").summary, /main\.aux/u);
+});
+
+test("successful citation coverage is scoped to the supplied file", () => {
+  const result = preflight(snapshot([row("root")]));
+  assert.match(find(result.checks, "unused").summary, /paper\.aux/u);
+});
+
 test("a wildcard citation cannot identify unused entries", () => {
   const citations: Citations = {
     file: "paper.aux",
@@ -209,11 +235,39 @@ test("an unreadable citation file blocks and reports its error", () => {
   const result = preflight(snapshot([row("a")], { citations }));
   const failed = find(result.checks, "citations");
   assert.equal(failed.severity, "block");
+  assert.equal(failed.title, "Citation file not read");
   assert.equal(failed.summary, "Malformed \\citation on line 4");
-  assert.equal(
-    result.checks.find((c) => c.id === "unused"),
-    undefined,
+  assert.ok(!result.checks.some((c) => ["undefined", "unused", "aliases"].includes(c.id)));
+});
+
+test("an ambiguous alias does not hide other missing citekeys, even with a wildcard", () => {
+  const entries = [row("first"), row("second")];
+  const citations: Citations = {
+    file: "main.aux",
+    keys: ["shared", "ghost"],
+    undefined: ["ghost"],
+    unused: [],
+    wildcard: true,
+    error: "Two entries claim the citation alias shared.",
+  };
+  const result = preflight(snapshot(entries, { citations }));
+  const ambiguous = find(result.checks, "citations");
+  assert.equal(ambiguous.severity, "block");
+  assert.match(ambiguous.title, /ambiguous citation aliases/iu);
+  assert.match(ambiguous.guidance, /ids/u);
+  const missing = find(result.checks, "undefined");
+  assert.equal(missing.severity, "block");
+  assert.match(missing.summary, /main\.aux/u);
+  assert.deepEqual(
+    missing.items.map((i) => i.key),
+    ["ghost"],
   );
+  assert.ok(!result.checks.some((c) => ["unused", "aliases"].includes(c.id)));
+
+  const aliasOnly = preflight(
+    snapshot(entries, { citations: { ...citations, keys: ["shared"], undefined: [] } }),
+  );
+  assert.ok(!aliasOnly.checks.some((c) => ["undefined", "unused", "aliases"].includes(c.id)));
 });
 
 test("pending proposals, failures, warnings and unconfirmed matches are separate checks", () => {
