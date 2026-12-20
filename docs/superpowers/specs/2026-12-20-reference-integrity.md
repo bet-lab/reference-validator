@@ -1,6 +1,6 @@
 # Keep citations intact when updating a bibliography
 
-**Proposal · 20 December 2026**. This change to the existing validator requires design approval before implementation.
+**Approved · 20 December 2026**. The user approved implementation of all five stages and multi-model verification in the design discussion at `5d91633`. See the [implementation checklist](../plans/2026-12-20-reference-integrity.md).
 
 An offline test manuscript cited `paper` and `site`. Both appeared in the compiled bibliography. Running `--update --workers 1` dropped the `@online` record for `site`. The validator, pdfLaTeX and Biber all exited successfully. Only `paper` remained in the rebuilt `.bbl`, and LaTeX warned that `site` was undefined.
 

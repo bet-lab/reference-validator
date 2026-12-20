@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Number | ADR-0001 |
-| Status | Proposed |
+| Status | Approved |
 | Date | 2026-12-20 |
 
 ## Context
