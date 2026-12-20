@@ -48,7 +48,9 @@ On a narrow screen, choose **Checks** in the header to open submission checks. T
 
 Compile the manuscript, then pass its `.aux` or `.bcf` file with `--citations`. Open the submission check to review bibliography errors, DOI status, duplicate citekeys, and manuscript findings together. Undefined citations identify keys in the artifact that could not be resolved against this bibliography. Unused entries are scoped to the supplied artifact and bibliography. A wildcard such as `\nocite{*}` suppresses unused-entry findings while the review continues to check explicit keys.
 
-Biber `.bcf` and biblatex `.aux` records resolve aliases in the bibliography's `ids` fields. The check reads a single artifact. Keys from other bibliographies can appear undefined, and keys from included `.aux` files are outside its coverage. An unreadable or malformed artifact locks edits. The submission check never deletes entries. See the [command-line citation check](usage.md#manuscript-checks-and-json) for artifact details.
+Biber `.bcf` and biblatex `.aux` records resolve aliases in the bibliography's `ids` fields. If a cited alias belongs to several entries, the review names them, withholds the unused list, and locks edits. Keep the alias on the intended entry only, then recompile the manuscript and reopen the review.
+
+The check reads a single artifact. Keys from other bibliographies can appear undefined, and keys from included `.aux` files are outside its coverage. An unreadable or malformed artifact locks edits. The submission check never deletes entries. See the [command-line citation check](usage.md#manuscript-checks-and-json) for artifact details.
 
 ## Resuming a Draft
 

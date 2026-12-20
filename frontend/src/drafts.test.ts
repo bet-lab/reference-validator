@@ -2,7 +2,24 @@
 import assert from "node:assert/strict";
 import test, { afterEach, beforeEach } from "node:test";
 import type { Entry, Review } from "./api.ts";
-import { clearDraft, readDraft, writeDraft } from "./drafts.ts";
+import { DraftConflict, DraftSession } from "./drafts.ts";
+
+import type { Fill } from "./review.ts";
+
+/** Open an independent tab over the current storage, as after an explicit reload. */
+function readDraft(review: Review) {
+  return new DraftSession(review).draft;
+}
+
+/** Record a fresh decision in a tab that just observed the current review. */
+async function writeDraft(review: Review, queue: Fill[], deferred: string[]) {
+  return (await new DraftSession(review).update(review, { queue, deferred })) === undefined;
+}
+
+/** Explicit discard of a draft that was just offered to the user. */
+async function clearDraft(review: Review) {
+  return (await new DraftSession(review).update(review)) === undefined;
+}
 
 const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
 beforeEach(() => {
@@ -68,14 +85,14 @@ function storageKey() {
   return key;
 }
 
-test("only explicit identifiers and signatures survive a reload, in queue order", (t) => {
+test("only explicit identifiers and signatures survive a reload, in queue order", async (t) => {
   const savedAt = Date.now();
   t.mock.method(Date, "now", () => savedAt);
   const other = row({ key: "other" });
   const second = { ...fill, entry_key: other.key };
   const prior = review(row({ rejected: ["journal", "journal"], fields_conflict: [] }), other);
   const extra = { ...fill, value: "private volume", query: "search terms", payload: prior };
-  assert.ok(writeDraft(prior, [second, extra, fill], ["other", "missing", "other"]));
+  assert.ok(await writeDraft(prior, [second, extra, fill], ["other", "missing", "other"]));
   const key = storageKey();
   assert.ok(key.endsWith(prior.storage_key));
   assert.ok(!key.includes(prior.file));
@@ -97,8 +114,8 @@ test("only explicit identifiers and signatures survive a reload, in queue order"
   assert.equal(localStorage.getItem(key), raw);
 });
 
-test("a fill still requires the same source, signature and pending automatic status", () => {
-  assert.ok(writeDraft(review(row()), [fill], []));
+test("a fill still requires the same source, signature and pending automatic status", async () => {
+  assert.ok(await writeDraft(review(row()), [fill], []));
   for (const change of [
     { automatic_sources: { volume: "datacite" } },
     { signatures: { ...signatures, volume: "changed" } },
@@ -113,9 +130,9 @@ test("a fill still requires the same source, signature and pending automatic sta
   assert.deepEqual(readDraft(review(row()))?.queue, [fill]);
 });
 
-test("only matching pending rejections are offered, never already rejected or saved fields", () => {
+test("only matching pending rejections are offered, never already rejected or saved fields", async () => {
   const prior = review(row({ rejected: ["journal"], fields_conflict: [] }));
-  assert.ok(writeDraft(prior, [], []));
+  assert.ok(await writeDraft(prior, [], []));
   assert.equal(readDraft(prior), null);
   assert.equal(readDraft(review(row({ signatures: { ...signatures, journal: "changed" } }))), null);
   assert.equal(readDraft(review(row({ fields_conflict: [], saved_count: 1 }))), null);
@@ -125,10 +142,10 @@ test("only matching pending rejections are offered, never already rejected or sa
   }
 });
 
-test("unknown and ambiguous keys drop out without losing independent choices", () => {
+test("unknown and ambiguous keys drop out without losing independent choices", async () => {
   const other = row({ key: "other" });
   const prior = review(row({ rejected: ["journal"], fields_conflict: [] }), other);
-  assert.ok(writeDraft(prior, [fill], ["paper", "other"]));
+  assert.ok(await writeDraft(prior, [fill], ["paper", "other"]));
   for (const current of [
     review(other),
     review(row({ duplicate: true }), other),
@@ -138,9 +155,9 @@ test("unknown and ambiguous keys drop out without losing independent choices", (
   }
 });
 
-test("incomplete and read-only snapshots cannot replace or resume choices", () => {
+test("incomplete and read-only snapshots cannot replace or resume choices", async () => {
   const done = review(row());
-  assert.ok(writeDraft(done, [fill], []));
+  assert.ok(await writeDraft(done, [fill], []));
   for (const current of [
     { ...done, progress: { ...done.progress, running: true } },
     { ...done, progress: { ...done.progress, completed: 0 } },
@@ -149,34 +166,34 @@ test("incomplete and read-only snapshots cannot replace or resume choices", () =
     { ...done, issues: ["Validation failed"] },
   ]) {
     assert.equal(readDraft(current), null);
-    assert.equal(writeDraft(current, [], []), false);
+    assert.equal(await writeDraft(current, [], []), false);
   }
   assert.deepEqual(readDraft(done)?.queue, [fill]);
 });
 
-test("scope, discard and empty drafts are isolated by the opaque server key", () => {
+test("scope, discard and empty drafts are isolated by the opaque server key", async () => {
   const first = review(row());
   const other = { ...first, storage_key: "2".repeat(64) };
-  assert.ok(writeDraft(first, [fill], []));
+  assert.ok(await writeDraft(first, [fill], []));
   assert.equal(readDraft(other), null);
-  assert.ok(writeDraft(other, [], ["paper"]));
+  assert.ok(await writeDraft(other, [], ["paper"]));
   for (const storage_key of ["", first.file, "z".repeat(64), "a".repeat(63)]) {
     const bad = { ...first, storage_key };
-    assert.equal(writeDraft(bad, [fill], []), false);
-    assert.equal(clearDraft(bad), false);
+    assert.equal(await writeDraft(bad, [fill], []), false);
+    assert.equal(await clearDraft(bad), false);
     assert.equal(readDraft(bad), null);
   }
   assert.equal(localStorage.length, 2);
-  assert.ok(clearDraft(first));
+  assert.ok(await clearDraft(first));
   assert.equal(readDraft(first), null);
   assert.deepEqual(readDraft(other)?.deferred, ["paper"]);
-  assert.ok(writeDraft(other, [], []));
+  assert.ok(await writeDraft(other, [], []));
   assert.equal(localStorage.length, 0);
 });
 
-test("corrupt, conflicting and oversized records cannot restore actions", () => {
+test("corrupt, conflicting and oversized records cannot restore actions", async () => {
   const current = review(row());
-  assert.ok(writeDraft(current, [fill], []));
+  assert.ok(await writeDraft(current, [fill], []));
   const key = storageKey();
   const savedAt = Date.now();
   const base = { savedAt, deferred: [], rejected: [], queue: [fill] };
@@ -199,10 +216,10 @@ test("corrupt, conflicting and oversized records cannot restore actions", () => 
     assert.equal(readDraft(current), null);
   }
   const keyTooLong = "x".repeat(256 * 1024);
-  assert.equal(writeDraft(review(row({ key: keyTooLong })), [], [keyTooLong]), false);
+  assert.equal(await writeDraft(review(row({ key: keyTooLong })), [], [keyTooLong]), false);
 });
 
-test("only the eight most recent drafts remain and expired choices are never offered", (t) => {
+test("only the eight most recent drafts remain and expired choices are never offered", async (t) => {
   let now = Date.now();
   t.mock.method(Date, "now", () => now);
   localStorage.setItem("unrelated", "kept");
@@ -211,18 +228,18 @@ test("only the eight most recent drafts remain and expired choices are never off
     storage_key: String(i).repeat(64),
   }));
   for (const scope of scopes) {
-    assert.ok(writeDraft(scope, [fill], []));
+    assert.ok(await writeDraft(scope, [fill], []));
     now++;
   }
   for (const [i, scope] of scopes.entries()) assert.equal(!!readDraft(scope), i >= 2);
   now += 30 * 24 * 60 * 60 * 1000;
   for (const scope of scopes) assert.equal(readDraft(scope), null);
-  assert.ok(writeDraft(review(row()), [fill], []));
+  assert.ok(await writeDraft(review(row()), [fill], []));
   assert.equal(localStorage.length, 2);
   assert.equal(localStorage.getItem("unrelated"), "kept");
 });
 
-test("blocked storage and quota failures do not interrupt review", () => {
+test("blocked storage and quota failures do not interrupt review", async () => {
   const current = review(row());
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
@@ -232,7 +249,7 @@ test("blocked storage and quota failures do not interrupt review", () => {
       },
     },
   });
-  assert.equal(writeDraft(current, [fill], []), false);
+  assert.equal(await writeDraft(current, [fill], []), false);
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
     get() {
@@ -240,6 +257,47 @@ test("blocked storage and quota failures do not interrupt review", () => {
     },
   });
   assert.equal(readDraft(current), null);
-  assert.equal(writeDraft(current, [fill], []), false);
-  assert.equal(clearDraft(current), false);
+  assert.equal(await writeDraft(current, [fill], []), false);
+  assert.equal(await clearDraft(current), false);
+});
+
+test("competing snapshots cannot overwrite a decision or clear another tab's copy", async () => {
+  const before = review(row());
+  const first = new DraftSession(before);
+  const second = new DraftSession(before);
+  const queue = { queue: [fill], deferred: [] };
+  const deferred = { queue: [], deferred: ["paper"] };
+  const outcomes = await Promise.all([
+    first.update(before, queue),
+    second.update(before, deferred),
+  ]);
+  assert.equal(outcomes[0], undefined);
+  assert.ok(outcomes[1] instanceof DraftConflict);
+  assert.ok((await second.update(before)) instanceof DraftConflict);
+  assert.deepEqual(readDraft(before)?.queue, [fill]);
+  const stale = new DraftSession(before);
+  assert.equal(await first.update(before), undefined);
+  assert.ok((await stale.update(before, deferred)) instanceof DraftConflict);
+  assert.equal(readDraft(before), null);
+});
+
+test("migration must preserve both another tab's old draft and any independent destination draft", async () => {
+  const first = review(row());
+  const other = { ...first, storage_key: "2".repeat(64) };
+  const stale = new DraftSession(first);
+  const owner = new DraftSession(first);
+  const queue = { queue: [fill], deferred: [] };
+  const deferred = { queue: [], deferred: ["paper"] };
+  assert.equal(await owner.update(first, queue), undefined);
+  assert.ok((await stale.update(other, deferred)) instanceof DraftConflict);
+  assert.deepEqual(readDraft(first)?.queue, [fill]);
+  assert.equal(readDraft(other), null);
+  assert.ok(await writeDraft(other, [], ["paper"]));
+  assert.ok((await owner.update(other, queue)) instanceof DraftConflict);
+  assert.deepEqual(readDraft(first)?.queue, [fill]);
+  assert.deepEqual(readDraft(other)?.deferred, ["paper"]);
+  assert.ok(await clearDraft(other));
+  assert.equal(await owner.update(other, deferred), undefined);
+  assert.equal(readDraft(first), null);
+  assert.deepEqual(readDraft(other)?.deferred, ["paper"]);
 });

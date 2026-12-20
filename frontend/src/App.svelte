@@ -15,7 +15,7 @@
     type Command, type Detail, type Entry, type Proposal, type Restore, type Review } from "./api.ts";
   import { availableFills, detailRequest, fieldCount, fieldId, filters, mergeRows, needsPreview,
     nextAttention, search, undoFor, type Fill, type Filter } from "./review.ts";
-  import { clearDraft, readDraft, writeDraft, type Draft } from "./drafts.ts";
+  import { DraftConflict, DraftSession, type Draft, type DraftUnavailable } from "./drafts.ts";
   import Duplicate from "./Duplicate.svelte";
   import Library from "./Library.svelte";
   import Preview from "./Preview.svelte";
@@ -27,16 +27,18 @@
   let detail = $state.raw<Detail>();
   let query = $state("");
   let filter = $state<Filter>("All");
-  let activeKey = $state<string>();
-  // The source line also distinguishes read-only rows with duplicate citekeys.
-  let activeLine = $state<number | null>();
+  // The server preserves source order, even for duplicate keys on the same line.
+  let activeIndex = $state(0);
   let scrollRequest = $state.raw({ index: 0 });
   let showingDetail = $state(false);
   let showingChecks = $state(false);
   let queue = $state.raw<Fill[]>([]);
   let deferred = $state.raw<string[]>([]);
   let draft = $state.raw<Draft | null>(null);
-  let draftError = $state("");
+  let drafts: DraftSession;
+  let draftError = $state.raw<DraftConflict | DraftUnavailable>();
+  let writingDraft = $state(0);
+  const conflict = $derived(draftError instanceof DraftConflict);
   const selected = new SvelteMap<string, Proposal>();
   let busy = $state(false);
   let stale = $state(false);
@@ -44,7 +46,7 @@
   let entryError = $state("");
   let editError = $state("");
   let notice = $state.raw<{ message: string; undo?: Restore; label?: string }>();
-  let pending = $state.raw<{ command: Command; message: string; revision: string; diff: string }>();
+  let pending = $state.raw<{ command: Command; message: string; revision: string; diff: string; opener: Element | null }>();
   let reloadEntry = $state(0);
 
   let searchBox = $state<HTMLInputElement>();
@@ -61,14 +63,14 @@
   const failed = $derived(all.filter((entry) => entry.failed).length);
   const matches = $derived(search(all, query));
   const results = $derived(matches.filter((e) => filters[filter](e, queuedKeys, deferredKeys)));
-  const position = $derived(Math.max(0, results.findIndex((e) => e.key === activeKey && e.line === activeLine)));
+  const position = $derived(Math.max(0, results.findIndex((entry) => entry === all[activeIndex])));
   const current = $derived(results[position]);
   const currentKey = $derived(current?.key);
   const currentDuplicate = $derived(current?.duplicate);
   const currentChecking = $derived(current?.checking);
   const finalRevision = $derived(review?.progress.running ? undefined : review?.revision);
   const nextReview = $derived(nextAttention(results, position));
-  const locked = $derived(!review || review.progress.running || !!review.issues.length || !!failed || busy || stale || !!draft || !!pending);
+  const locked = $derived(!review || review.progress.running || !!review.issues.length || !!failed || busy || stale || conflict || !!draft || !!pending);
   const fills = $derived(availableFills(all, selected, queuedFields));
   const here = $derived(fills.filter((fill) => fill.entry_key === current?.key));
 
@@ -82,7 +84,7 @@
         if (progress.running && progress.completed === review.progress.completed) return;
       }
       review = await readReview(signal);
-      if (!review.progress.running) draft = readDraft(review);
+      if (!review.progress.running) openDraft(review);
     } catch (error) {
       if (!signal.aborted) loadError = String(error);
     }
@@ -126,7 +128,7 @@
 
   $effect(() => {
     currentKey;
-    activeLine;
+    activeIndex;
     if (panel) panel.scrollTop = 0;
   });
 
@@ -137,7 +139,7 @@
     editError = "";
     try {
       review = await retryFailed(review.revision, page.signal);
-      draft = readDraft(review);
+      openDraft(review);
       if (!failed) notice = { message: "Failed checks completed." };
     } catch (error) {
       editError = String(error);
@@ -146,19 +148,34 @@
     }
   }
 
+  /** Observe the browser copy once per completed review, before any decisions in this tab. */
+  function openDraft(snapshot: Review) {
+    drafts = new DraftSession(snapshot);
+    draft = drafts.draft;
+    draftError = undefined;
+  }
+
+  /** Check before an edit and again in the storage lock when publishing the result. */
+  function draftChanged() {
+    if (drafts.changed()) draftError = new DraftConflict();
+    return conflict;
+  }
+
   /** Persist only explicit decisions, migrating the draft when a write changes its identity. */
-  function remember(previous?: Review) {
+  async function remember() {
     if (!review || draft) return;
-    let saved = writeDraft(review, queue, deferred);
-    if (saved && previous && review.storage_key !== previous.storage_key) saved = clearDraft(previous);
-    draftError = saved ? "" : "Could not update the draft in this browser. Keep this tab open.";
+    writingDraft++;
+    draftError = await drafts.update(review, { queue, deferred });
+    writingDraft--;
   }
 
   /** Forget the browser copy without changing the working queue, session choices or bibliography. */
-  function forget() {
-    if (!review || busy) return;
-    draftError = clearDraft(review) ? "" : "Could not clear the draft in this browser.";
-    draft = null;
+  async function forget() {
+    if (!review || busy || review.progress.running || conflict) return;
+    writingDraft++;
+    draftError = await drafts.update(review);
+    writingDraft--;
+    if (!draftError) draft = null;
     files?.close();
   }
 
@@ -170,7 +187,7 @@
 
   /** Restore local progress only after any session-only rejections have been acknowledged. */
   async function resume() {
-    if (!review || !draft || busy || stale) return;
+    if (!review || !draft || busy || stale || draftChanged()) return;
     busy = true;
     editError = "";
     try {
@@ -181,8 +198,8 @@
       queue = draft.queue;
       deferred = draft.deferred;
       draft = null;
-      remember(previous);
-      notice = { message: "Draft resumed. No file was written." };
+      await remember();
+      if (!draftError) notice = { message: "Draft resumed. No file was written." };
     } catch (error) {
       editError = String(error);
     } finally {
@@ -192,19 +209,29 @@
 
   /** File writes wait for approval of a revision-bound diff. Session-only decisions bypass it. */
   async function edit(command: Command, message: string) {
-    if (locked || !review) return;
+    if (locked || !review || draftChanged()) return;
     const { revision } = review;
     if (!needsPreview(command, all)) return commit(command, message, revision);
+    const opener = document.activeElement;
     busy = true;
     editError = "";
     try {
       const diff = await preview(command, revision, page.signal);
-      pending = { command, message, revision, diff };
+      pending = { command, message, revision, diff, opener };
     } catch (error) {
       editError = String(error);
     } finally {
       busy = false;
     }
+  }
+
+  /** Restore keyboard position after the opener has been re-enabled and the modal removed. */
+  async function cancelPreview() {
+    const opener = pending?.opener;
+    pending = undefined;
+    await tick();
+    if (opener instanceof HTMLElement && opener.isConnected && !opener.matches(":disabled")) opener.focus();
+    else library?.focusSelection();
   }
 
   /** Consume the displayed proposal once, including the exact revision shown in the dialog. */
@@ -217,7 +244,7 @@
 
   /** A failed write leaves the queue, draft and prior undo targets untouched. */
   async function commit(command: Command, message: string, revision: string) {
-    if (locked || !review || review.revision !== revision) return;
+    if (locked || !review || review.revision !== revision || draftChanged()) return;
     busy = true;
     editError = "";
     try {
@@ -227,8 +254,8 @@
       const key = currentKey;
       apply(previous, result);
       if ("changes" in command) queue = [];
-      remember(previous);
       if (key !== currentKey) select(Math.min(index, results.length - 1));
+      await remember();
       notice = "restores" in command ? { message } : {
         message,
         undo: undoFor(command),
@@ -243,8 +270,8 @@
 
   /** Reveal an explicit selection, even when a new search retains the same first result. */
   function select(index: number) {
-    activeKey = results[index]?.key;
-    activeLine = results[index]?.line;
+    const entry = results[index];
+    activeIndex = entry ? all.indexOf(entry) : 0;
     scrollRequest = { index };
   }
 
@@ -272,7 +299,7 @@
   function openFinding(entry: Entry) {
     showingChecks = false;
     reset("", "All");
-    return move(all.findIndex((item) => item.key === entry.key && item.line === entry.line));
+    return move(all.indexOf(entry));
   }
 
   /** Move to the first search result and return to the list on narrow screens. */
@@ -285,33 +312,33 @@
 
   /** Only stage pending automatic fields. Do not submit, even for a single fill. */
   function stage(items: Fill[]) {
-    if (locked || !items.length) return;
+    if (locked || !items.length || draftChanged()) return;
     queue = [...queue, ...items];
-    remember();
+    return remember();
   }
 
   /** Discard one or all browser-local choices without touching the file. */
   function undo(fill?: Fill) {
-    if (busy || pending) return;
+    if (busy || pending || draftChanged()) return;
     const index = position;
     const key = currentKey;
     queue = fill ? queue.filter((item) => item.entry_key !== fill.entry_key || item.field !== fill.field) : [];
-    remember();
     if (key !== currentKey) select(Math.min(index, results.length - 1));
+    return remember();
   }
 
   /** Mark a unique reference for later without accepting or dismissing its proposals. */
   function defer(key: string) {
-    if (locked || currentDuplicate) return;
+    if (locked || currentDuplicate || draftChanged()) return;
     const index = position;
     deferred = deferredKeys.has(key) ? deferred.filter((item) => item !== key) : [...deferred, key];
-    remember();
     if (key !== currentKey) select(Math.min(index, results.length - 1));
+    return remember();
   }
 
   /** Warn when leaving could lose progress or interrupt an unacknowledged request. */
   function guard(event: BeforeUnloadEvent) {
-    if (draftError || busy) {
+    if (writingDraft || (draftError && !conflict) || busy) {
       event.preventDefault();
       event.returnValue = true;
     }
@@ -403,7 +430,12 @@
     </div>
   {/if}
   {#if draftError}
-    <div class="alert" role="alert">{draftError}</div>
+    <div class="alert" role="alert">
+      <span>{draftError.message}</span>
+      {#if conflict && !stale}
+        <button type="button" disabled={busy || !!writingDraft} onclick={() => window.location.reload()}>Reload</button>
+      {/if}
+    </div>
   {/if}
   {#if notice}
     {const undoCommand = $derived(notice.undo)}
@@ -416,11 +448,11 @@
     </div>
   {/if}
   {#if review}
-    {#if draft}
+    {#if draft && !conflict}
       <div class="notice" role="status">
         <span><strong>Resume browser draft?</strong> {draft.queue.length} queued {draft.queue.length === 1 ? "field" : "fields"} · {draft.rejected.length} rejected · {draft.deferred.length} deferred</span>
-        <button type="button" class="primary" disabled={busy || stale} onclick={resume}>Resume</button>
-        <button type="button" disabled={busy} onclick={forget}>Discard</button>
+        <button type="button" class="primary" disabled={busy || stale || !!writingDraft} onclick={resume}>Resume</button>
+        <button type="button" disabled={busy || !!writingDraft} onclick={forget}>Discard</button>
       </div>
     {/if}
     {#if review.issues.length || failed}
@@ -438,7 +470,7 @@
       <div class="notice">You can review entries now. Editing unlocks when validation finishes.</div>
     {/if}
     {#if fills.length || queue.length}
-      <Queue {results} {fills} {queue} {stage} {locked} {busy} show={() => reset("", "Queued")}
+      <Queue {results} {fills} {queue} {stage} {locked} busy={busy || conflict} show={() => reset("", "Queued")}
         clear={() => undo()} save={() => edit({ changes: queue }, `Saved ${fieldCount(queue)}.`)} />
     {/if}
     <nav id="filters" aria-label="Filter references">
@@ -469,7 +501,7 @@
               <div class="alert" role="alert">{entryError} <button type="button" onclick={() => reloadEntry++}>Retry</button></div>
             {:else if detail && detail.entry_key === current.key}
               <Reference {detail} locked={locked || detail.revision !== review.revision} {here} {queue} {selected}
-                {stage} {undo} {edit} {busy} {defer} deferred={deferredKeys.has(current.key)} />
+                {stage} {undo} {edit} busy={busy || conflict} {defer} deferred={deferredKeys.has(current.key)} />
             {:else}
               <p role="status">{stale ? "This entry is out of date." : "Loading entry…"}</p>
             {/if}
@@ -489,7 +521,7 @@
   {/if}
   {#if pending}
     <Preview {review} {results} command={pending.command} diff={pending.diff}
-      onconfirm={confirmWrite} onclose={() => pending = undefined} />
+      onconfirm={confirmWrite} onclose={cancelPreview} />
   {/if}
   <dialog bind:this={files} id="files" aria-labelledby="files-title">
     <div class="row">
@@ -502,7 +534,7 @@
       <code>{review.destination}</code>
     </div>
     <p>Queued fields, rejections and deferred references are saved in this browser. Clearing the draft leaves your current review and files unchanged.</p>
-    <button type="button" disabled={busy || review.progress.running} onclick={forget}>Clear saved draft</button>
+    <button type="button" disabled={busy || review.progress.running || conflict || !!writingDraft} onclick={forget}>Clear saved draft</button>
   </dialog>
 {/if}
 <dialog bind:this={shortcuts} aria-labelledby="help-title">

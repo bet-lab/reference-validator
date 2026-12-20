@@ -155,6 +155,43 @@ class ReviewBrowserTests(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(), SOURCE.encode("utf-8"))
         self.assertFalse(self.destination.exists())
 
+    def test_two_tabs_cannot_replace_or_clear_each_others_drafts(self):
+        """A concurrent decision must leave the first tab's saved queue recoverable."""
+        first = self.open_review()
+        other = first.context.new_page()
+        other.goto(ORIGIN + "/")
+        defer = other.get_by_role("button", name="Review later")
+        expect(defer).to_be_enabled()
+        first.get_by_role("button", name=re.compile(r"^Queue all\b")).click()
+        expect(first.get_by_role("status").filter(has_text="2 fields in 2 references")).to_be_visible()
+        defer.click()
+        conflict = other.get_by_role("alert").filter(has_text="another tab")
+        expect(conflict).to_be_visible()
+        conflict.get_by_role("button", name="Reload").click()
+        expect(other.get_by_role("status").filter(has_text="2 queued fields")).to_be_visible()
+        first.get_by_role("button", name="Clear queue").click()
+        other.get_by_role("button", name="Discard").click()
+        expect(conflict).to_be_visible()
+        self.assertFalse(self.destination.exists())
+
+    def test_same_line_duplicate_rows_have_independent_positions(self):
+        """A duplicate on the same line must not trap J or redirect a submission finding."""
+        repeated = SOURCE.replace("@article{ventilation,", "@article{demand,").replace("\n", " ")
+        third = SOURCE.split("@article{ventilation,")[1]
+        page = self.open_review(repeated + "\n@article{third," + third)
+        second = self.library.get_by_role("button", name=re.compile(SECOND_TITLE)).first
+        self.library.get_by_role("button", name=re.compile(FIRST_TITLE)).click()
+        page.keyboard.press("j")
+        expect(second).to_have_attribute("aria-current", "true")
+        expect(second).to_be_focused()
+        page.keyboard.press("j")
+        expect(self.library.get_by_role("button", name=re.compile("third"))).to_be_focused()
+        page.get_by_role("button", name="Submission checks").click()
+        findings = page.get_by_role("list", name="Duplicate citekeys")
+        findings.get_by_role("button").nth(1).click()
+        expect(second).to_have_attribute("aria-current", "true")
+        expect(second).to_be_focused()
+
     def test_cancel_preserves_files_and_confirm_writes_separate_destination(self):
         """A real diff can be dismissed, and only confirmation writes the queued fill."""
         page = self.open_review()
@@ -169,6 +206,12 @@ class ReviewBrowserTests(unittest.TestCase):
         preview.get_by_role("button", name="Cancel", exact=True).click()
         expect(preview).to_be_hidden()
         expect(save).to_be_enabled()
+        expect(save).to_be_focused()
+        page.keyboard.press("Enter")
+        expect(preview).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(preview).to_be_hidden()
+        expect(save).to_be_focused()
         self.assertEqual(self.source.read_bytes(), SOURCE.encode("utf-8"))
         self.assertFalse(self.destination.exists())
 

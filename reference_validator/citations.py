@@ -111,7 +111,7 @@ def review_citations(path: Path, entries: Iterable[Mapping[str, str]]) -> dict:
 def _compare(
     path: Path, bibliography_keys: Iterable[str], aliases: Mapping[str, Set[str]]
 ) -> Tuple[CitationCheck, Set[str]]:
-    """Track canonical entries separately from the literal keys reported by the CLI."""
+    """Track canonical entries without guessing which owner a shared alias refers to."""
     try:
         if path.suffix.lower() == ".aux":
             records = _aux_keys(path)
@@ -125,6 +125,7 @@ def _compare(
         keys: Dict[str, None] = {}
         used = set()
         undefined = set()
+        ambiguous: Dict[str, str] = {}
         wildcard = False
         for record, supports_aliases in records:
             for key in map(str.strip, record.split(",")):
@@ -135,11 +136,23 @@ def _compare(
                     if key in known:
                         used.add(key)
                     elif supports_aliases and key in aliases:
-                        used.update(aliases[key])
+                        owners = aliases[key]
+                        if len(owners) > 1:
+                            ambiguous[key] = (
+                                f"Ambiguous citation alias '{key}' appears in the ids fields "
+                                f"of {', '.join(sorted(owners))}."
+                            )
+                        else:
+                            used.update(owners)
                     else:
                         undefined.add(key)
-        return CitationCheck(
+        check = CitationCheck(
             str(path), list(keys), [key for key in keys if key in undefined], wildcard
-        ), used
+        )
+        if ambiguous:
+            check.error = " ".join(ambiguous.values()) + (
+                " Keep each alias on just one entry and recompile the manuscript."
+            )
+        return check, used
     except (OSError, ValueError, ElementTree.ParseError) as error:
         return CitationCheck(str(path), [], [], error=str(error)), set()

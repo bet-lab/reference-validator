@@ -287,6 +287,12 @@ export function preflight(review: Review): Preflight {
   const unconfirmed = entries.filter(
     (e) => !e.failed && !e.checking && !["confirmed", "skipped"].includes(e.status),
   );
+  const allMatched =
+    !review.offline &&
+    !running &&
+    review.progress.completed === review.progress.total &&
+    total > 0 &&
+    entries.every((e) => !e.failed && !e.checking && e.status === "confirmed");
   check(
     "unconfirmed",
     "review",
@@ -296,7 +302,7 @@ export function preflight(review: Review): Preflight {
     ),
     `${plural(unconfirmed.length, "entry", "entries")} could not be matched to a published record.`,
     "Check the title, authors, year and DOI against the publication.",
-    lookedUp && !running ? "Every looked-up entry matched a published record." : undefined,
+    allMatched ? "Every entry matched a published record." : undefined,
   );
 
   const warnings = entries.filter((e) => e.warnings > 0);

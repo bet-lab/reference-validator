@@ -347,6 +347,66 @@ class ManuscriptReviewTests(unittest.TestCase):
             self.run_review("--offline")[0]["citations"], dict(first, wildcard=True, unused=[])
         )
 
+    def test_shared_alias_in_bcf_locks_review_without_guessing_the_owner(self):
+        """Biber can emit both a canonical key and its unresolved alias in one BCF."""
+        self.source.write_text(
+            "@misc{foo, year=2020, ids={alias}}\n@misc{bar, year=2021, ids={alias}}\n"
+        )
+        self.artifact.write_text("\\abx@aux@cite{0}{foo}")
+        direct = self.run_review("--offline")[0]["citations"]
+        self.assertEqual(direct["error"], "")
+        self.assertEqual(direct["unused"], ["bar"])
+
+        self.artifact = self.artifact.with_suffix(".bcf")
+        self.artifact.write_text(
+            "<controlfile><citekey>foo</citekey><citekey>alias</citekey></controlfile>"
+        )
+        listing = self.run_review("--offline")[0]
+        check = listing["citations"]
+        for text in ("Ambiguous", "alias", "foo", "bar", "ids", "recompile"):
+            self.assertIn(text, check["error"])
+        self.assertIn(check["error"], " ".join(listing["issues"]))
+        self.assertEqual(check["unused"], [])
+        output = StringIO()
+        with redirect_stdout(output):
+            code = main(
+                [
+                    str(self.source),
+                    "--offline",
+                    "--no-progress",
+                    "--json",
+                    "--citations",
+                    str(self.artifact),
+                ]
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            json.loads(output.getvalue())["citations"],
+            dict(
+                path=str(self.artifact),
+                keys=["foo", "alias"],
+                undefined=[],
+                wildcard=False,
+                error="",
+            ),
+        )
+
+    def test_wildcard_does_not_hide_an_ambiguous_alias_and_direct_keys_take_priority(self):
+        """Resolve real citekeys first while keeping explicit wildcard findings visible."""
+        owners = "@misc{foo, year=2020, ids={shared}}\n@misc{bar, year=2021, ids={shared}}\n"
+        self.source.write_text(owners)
+        self.artifact.write_text("\\abx@aux@cite{0}{shared,missing,*}")
+        check = self.run_review("--offline")[0]["citations"]
+        self.assertIn("shared", check["error"])
+        self.assertEqual(check["undefined"], ["missing"])
+        self.assertTrue(check["wildcard"])
+        self.assertEqual(check["unused"], [])
+        self.source.write_text(owners + "@misc{shared, year=2022}\n")
+        self.artifact.write_text("\\abx@aux@cite{0}{shared}")
+        direct = self.run_review("--offline")[0]["citations"]
+        self.assertEqual(direct["error"], "")
+        self.assertEqual(direct["unused"], ["foo", "bar"])
+
     def test_missing_or_broken_artifact_never_claims_unused_entries(self):
         """On read or parse error, discard partial keys and keep the diagnostics visible."""
         for data in (None, "\\citation{old,missing,*}\n\\citation{broken"):

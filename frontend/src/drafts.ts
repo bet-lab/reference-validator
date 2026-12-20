@@ -78,8 +78,7 @@ function deferredKeys(rows: Map<string, Entry>, keys: readonly string[]) {
   return [...new Set(keys)].filter((key) => rows.has(key));
 }
 
-function stored(key: string): Snapshot | null {
-  const raw = localStorage.getItem(key);
+function stored(raw: string | null): Snapshot | null {
   if (!raw || raw.length > maxLength) return null;
   try {
     const parsed = v.safeParse(snapshot, JSON.parse(raw), { abortEarly: true });
@@ -92,43 +91,37 @@ function stored(key: string): Snapshot | null {
 }
 
 /** Recheck each decision independently. Reading never changes the server or the draft. */
-export function readDraft(review: Review): Draft | null {
+function readDraft(review: Review, raw: string | null): Draft | null {
   if (!complete(review)) return null;
-  try {
-    const draft = stored(prefix + review.storage_key);
-    if (!draft) return null;
-    const rows = uniqueRows(review.entries);
-    const pending = new Map<string, Draft["rejected"][number]>();
-    for (const item of draft.rejected) {
-      const { entry_key, field, signature } = item;
-      const row = rows.get(entry_key);
-      if (
-        row &&
-        !row.rejected.includes(field) &&
-        row.signatures[field] === signature &&
-        (row.fields_updated.includes(field) ||
-          row.fields_conflict.includes(field) ||
-          row.fields_different.includes(field))
-      )
-        pending.set(fieldId(entry_key, field), item);
-    }
-
-    const matching = draft.queue.filter(
-      ({ entry_key, field, signature }) => rows.get(entry_key)?.signatures[field] === signature,
-    );
-    const queue: Fill[] = [];
-    for (const { entry_key, field, source } of signedQueue(rows, matching)) {
-      // A corrupted draft may claim both decisions for one field. Offer neither.
-      if (!pending.delete(fieldId(entry_key, field))) queue.push({ entry_key, field, source });
-    }
-    const rejected = [...pending.values()];
-    const deferred = deferredKeys(rows, draft.deferred);
-    return queue.length || rejected.length || deferred.length
-      ? { queue, rejected, deferred }
-      : null;
-  } catch {
-    return null;
+  const draft = stored(raw);
+  if (!draft) return null;
+  const rows = uniqueRows(review.entries);
+  const pending = new Map<string, Draft["rejected"][number]>();
+  for (const item of draft.rejected) {
+    const { entry_key, field, signature } = item;
+    const row = rows.get(entry_key);
+    if (
+      row &&
+      !row.rejected.includes(field) &&
+      row.signatures[field] === signature &&
+      (row.fields_updated.includes(field) ||
+        row.fields_conflict.includes(field) ||
+        row.fields_different.includes(field))
+    )
+      pending.set(fieldId(entry_key, field), item);
   }
+
+  const matching = draft.queue.filter(
+    ({ entry_key, field, signature }) => rows.get(entry_key)?.signatures[field] === signature,
+  );
+  const queue: Fill[] = [];
+  for (const { entry_key, field, source } of signedQueue(rows, matching)) {
+    // A corrupted draft may claim both decisions for one field. Offer neither.
+    if (!pending.delete(fieldId(entry_key, field))) queue.push({ entry_key, field, source });
+  }
+  const rejected = [...pending.values()];
+  const deferred = deferredKeys(rows, draft.deferred);
+  return queue.length || rejected.length || deferred.length ? { queue, rejected, deferred } : null;
 }
 
 /** Keep only recent drafts belonging to this version, leaving other origin data alone. */
@@ -140,7 +133,7 @@ function prune(current: string) {
     const key = localStorage.key(i);
     if (!key?.startsWith(prefix) || key === current || !opaqueKey.test(key.slice(prefix.length)))
       continue;
-    const item = stored(key);
+    const item = stored(localStorage.getItem(key));
     if (item) others.push({ key, savedAt: item.savedAt });
     else discard.push(key);
   }
@@ -149,44 +142,97 @@ function prune(current: string) {
   for (const key of discard) localStorage.removeItem(key);
 }
 
-/** Store only citekeys, field/source identifiers, fingerprints and a timestamp. */
-export function writeDraft(
-  review: Review,
-  queue: readonly Fill[],
-  deferred: readonly string[],
-): boolean {
-  if (!complete(review)) return false;
-  try {
-    const rows = uniqueRows(review.entries);
-    const rejected: Draft["rejected"] = [];
-    for (const row of rows.values()) {
-      for (const field of new Set(row.rejected)) {
-        const signature = row.signatures[field];
-        if (field && typeof signature === "string" && signature)
-          rejected.push({ entry_key: row.key, field, signature });
-      }
+/** The displayed decisions. Server rejections are always derived from the current review. */
+type Decisions = { queue: readonly Fill[]; deferred: readonly string[] };
+
+/** Encode only citekeys, field/source identifiers, fingerprints and a timestamp. */
+function encode(review: Review, decisions: Decisions): string | null {
+  const rows = uniqueRows(review.entries);
+  const rejected: Draft["rejected"] = [];
+  for (const row of rows.values()) {
+    for (const field of new Set(row.rejected)) {
+      const signature = row.signatures[field];
+      if (field && typeof signature === "string" && signature)
+        rejected.push({ entry_key: row.key, field, signature });
     }
-    const choices = signedQueue(rows, queue);
-    const keys = deferredKeys(rows, deferred);
-    if (!choices.length && !rejected.length && !keys.length) return clearDraft(review);
-    const key = prefix + review.storage_key;
-    const raw = JSON.stringify({ savedAt: Date.now(), queue: choices, rejected, deferred: keys });
-    if (raw.length > maxLength) return false;
-    localStorage.setItem(key, raw);
-    prune(key);
-    return true;
-  } catch {
-    return false;
   }
+  const queue = signedQueue(rows, decisions.queue);
+  const deferred = deferredKeys(rows, decisions.deferred);
+  if (!queue.length && !rejected.length && !deferred.length) return null;
+  return JSON.stringify({ savedAt: Date.now(), queue, rejected, deferred });
 }
 
-/** Explicit discard is scoped to this source, destination and validation mode. */
-export function clearDraft(review: Review): boolean {
-  if (!opaqueKey.test(review.storage_key)) return false;
-  try {
-    localStorage.removeItem(prefix + review.storage_key);
-    return true;
-  } catch {
-    return false;
+/** Refusing to overwrite a newer draft requires the user to reload it. */
+export class DraftConflict {
+  readonly message =
+    "The browser draft changed in another tab. Reload to review the saved draft. This tab’s unsaved choices will be lost.";
+}
+
+/** Storage and quota failures leave the active review usable in memory. */
+export class DraftUnavailable {
+  readonly message = "Could not update the draft in this browser. Keep this tab open.";
+}
+
+/** Track the exact draft observed at load and each successful write in this tab. */
+export class DraftSession {
+  #key: string;
+  #expected: string | null | undefined;
+  readonly draft: Draft | null;
+
+  /** Read and validate the very same bytes that will guard subsequent updates and discard. */
+  constructor(review: Review) {
+    this.#key = prefix + review.storage_key;
+    this.draft = null;
+    if (!opaqueKey.test(review.storage_key)) return;
+    try {
+      this.#expected = localStorage.getItem(this.#key);
+      this.draft = readDraft(review, this.#expected);
+    } catch {
+      // An unreadable key must never be treated as an empty draft.
+      this.#expected = undefined;
+    }
+  }
+
+  /** Detect stale decisions before submitting an irreversible server action. */
+  changed(): boolean {
+    try {
+      return this.#expected !== undefined && this.#expected !== localStorage.getItem(this.#key);
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Serialize storage updates across same-origin tabs, including pruning and key migrations.
+   * No decisions means explicit discard. Never claim an existing destination on migration.
+   */
+  async update(review: Review, decisions?: Decisions) {
+    if (!opaqueKey.test(review.storage_key) || (decisions && !complete(review)))
+      return new DraftUnavailable();
+    const key = prefix + review.storage_key;
+    try {
+      return await navigator.locks.request(prefix, () => {
+        if (this.#expected === undefined) return new DraftUnavailable();
+        const moving = key !== this.#key;
+        if (
+          localStorage.getItem(this.#key) !== this.#expected ||
+          (moving && localStorage.getItem(key) !== null)
+        )
+          return new DraftConflict();
+        const raw = decisions ? encode(review, decisions) : null;
+        if (raw === null) localStorage.removeItem(key);
+        else {
+          if (raw.length > maxLength) return new DraftUnavailable();
+          localStorage.setItem(key, raw);
+        }
+        if (moving) localStorage.removeItem(this.#key);
+        this.#key = key;
+        this.#expected = raw;
+        if (raw !== null) prune(key);
+        return undefined;
+      });
+    } catch {
+      return new DraftUnavailable();
+    }
   }
 }

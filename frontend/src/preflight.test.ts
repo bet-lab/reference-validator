@@ -72,6 +72,26 @@ test("a clean, cited and confirmed bibliography is ready", () => {
   assert.equal(result.verdict.title, "Ready to submit");
   assert.equal(result.counts.block + result.counts.review + result.counts.unchecked, 0);
   assert.ok(result.checks.every((c) => c.severity === "pass" && !c.items.length));
+  assert.equal(find(result.checks, "unconfirmed").severity, "pass");
+});
+
+test("metadata matches only pass when every entry was checked and confirmed", () => {
+  const confirmed = row("ok");
+  const failed = row("failure", { failed: true, status: "unverified" });
+  const scenarios = {
+    "all failed": snapshot([failed]),
+    "some failed": snapshot([confirmed, failed]),
+    "some skipped": snapshot([confirmed, row("skipped", { status: "skipped" })]),
+    incomplete: snapshot([confirmed], { progress: { running: false, completed: 1, total: 2 } }),
+    offline: snapshot([confirmed], { offline: true }),
+  };
+  for (const [scenario, review] of Object.entries(scenarios)) {
+    const result = preflight(review);
+    assert.ok(
+      !result.checks.some((c) => c.id === "unconfirmed" && c.severity === "pass"),
+      scenario,
+    );
+  }
 });
 
 test("an absent citation file prevents an all-clear", () => {
