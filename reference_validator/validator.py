@@ -1,12 +1,12 @@
 """Read-only validation and the shared policy for reviewed bibliography edits."""
 
 import sys
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import CancelledError, ThreadPoolExecutor, as_completed
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
-from threading import RLock
-from typing import Dict, List, Optional, Tuple
+from threading import Event, RLock
+from typing import Callable, Dict, List, Optional, Tuple
 
 from .matching import Decision, Evidence, assess, identifiers
 from .providers import ProviderMixin
@@ -114,15 +114,14 @@ class BibTeXValidator(ProviderMixin, SchemaMixin):
         self._lock = RLock()
         self._validated_results: Optional[List[ValidationResult]] = None
 
-    def validate_entry(self, entry: Dict, index: int = 0, total: int = 0) -> ValidationResult:
-        """Lint a copy and check publication identity using the original fields."""
+    def lint_entry(self, entry: Dict, index: int = 0) -> ValidationResult:
+        """Build the local part of one result without consulting a provider."""
         key = entry.get("ID", "")
         kind = entry.get("ENTRYTYPE", "misc")
         fields = {k: v for k, v in entry.items() if k not in ("ID", "ENTRYTYPE")}
         normalized = self.normalize_entry(BibEntry(kind, key, fields))
         lint = self.validate_entry_schema(normalized)
         dois, arxiv_ids, _ = identifiers(entry)
-        evidence = self.lookup(entry, offline=self.offline)
         result = ValidationResult(
             entry_key=key,
             entry_type=kind,
@@ -132,47 +131,100 @@ class BibTeXValidator(ProviderMixin, SchemaMixin):
             normalized_entry=normalized,
             lint_messages=lint,
             original_values=dict(fields, ENTRYTYPE=kind, entrytype=kind),
-            evidence=dict(sorted(evidence.items())),
-            decision=assess(entry, evidence),
         )
         if 0 <= index < len(self._entries) and entry == self._entries[index]:
             result.line = self._source.positions[index]
+        return result
+
+    def preview_results(self) -> List[ValidationResult]:
+        """Return local diagnostics in source order without authorizing any changes."""
+        results = []
+        for index, entry in enumerate(self._entries):
+            result = self.lint_entry(entry, index)
+            result.decision = Decision("checking", "Checking publication metadata.")
+            result._populate_legacy_fields()
+            results.append(result)
+        return results
+
+    def validate_entry(self, entry: Dict, index: int = 0, total: int = 0) -> ValidationResult:
+        """Lint a copy and check publication identity using the original fields."""
+        result = self.lint_entry(entry, index)
+        evidence = self.lookup(entry, offline=self.offline)
+        result.evidence = dict(sorted(evidence.items()))
+        result.decision = assess(entry, evidence)
         result._populate_legacy_fields()
         return result
 
     def validate_all(
-        self, show_progress: bool = True, max_workers: int = 30
+        self,
+        show_progress: bool = True,
+        max_workers: int = 30,
+        *,
+        on_result: Optional[Callable[[int, ValidationResult], None]] = None,
+        cancel: Optional[Event] = None,
     ) -> List[ValidationResult]:
-        """Collect one ordered result per parsed entry, including worker errors."""
+        """Collect results in source order, optionally reporting copies as jobs finish.
+
+        Cancellation stops queued entries and provider waits. A cancelled run raises
+        CancelledError and never authorizes edits, even to its completed entries.
+        """
         with self._lock:
             self._validated_results = None
-            total = len(self._entries)
-            results = []
-            with ThreadPoolExecutor(max_workers=max_workers) as pool:
-                jobs = [
-                    pool.submit(self.validate_entry, dict(entry), index=i, total=total)
-                    for i, entry in enumerate(self._entries)
-                ]
-                for i, job in enumerate(jobs):
-                    entry = self._entries[i]
-                    try:
-                        result = job.result()
-                    except Exception as exc:
-                        result = ValidationResult(
-                            entry_key=entry["ID"],
-                            entry_type=entry.get("ENTRYTYPE", "misc"),
-                            failed=True,
-                            errors=[f"Validation failed: {type(exc).__name__}: {exc}"],
-                        )
-                    result.line = self._source.positions[i]
-                    results.append(result)
-                    if show_progress:
-                        print(f"[{i + 1}/{total}] {result.entry_key}", file=sys.stderr)
-            self.results = results
+            self._provider_stop = cancel
+            try:
+                results = self._collect_entries(show_progress, max_workers, on_result, cancel)
+            finally:
+                self._provider_stop = None
             # Public results are mutable for compatibility. Keep the evidence
             # and exact choices that this run actually authorized private.
-            self._validated_results = deepcopy(results)
+            validated = deepcopy(results)
+            if cancel is not None and cancel.is_set():
+                raise CancelledError()
+            self.results = results
+            self._validated_results = validated
             return results
+
+    def _collect_entries(self, show_progress, max_workers, on_result, cancel):
+        """Keep worker completion independent of the source order used for saving."""
+        total = len(self._entries)
+
+        def check(index):
+            """Skip queued work on shutdown and keep local diagnostics on lookup errors."""
+            if cancel is not None and cancel.is_set():
+                raise CancelledError()
+            entry = self._entries[index]
+            try:
+                return self.validate_entry(dict(entry), index=index, total=total)
+            except Exception as exc:
+                result = ValidationResult(entry["ID"], entry.get("ENTRYTYPE", "misc"))
+                if on_result is not None:
+                    try:
+                        result = self.lint_entry(entry, index)
+                    except Exception:
+                        # The worker itself may have failed during local lint.
+                        pass
+                result.failed = True
+                result.errors.append(f"Validation failed: {type(exc).__name__}: {exc}")
+                result._populate_legacy_fields()
+                return result
+
+        results = {}
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            jobs = {pool.submit(check, i): i for i in range(total)}
+            for job in as_completed(jobs) if on_result is not None else jobs:
+                if cancel is not None and cancel.is_set():
+                    for pending in jobs:
+                        pending.cancel()
+                    raise CancelledError()
+                index = jobs[job]
+                result = job.result()
+                result.line = self._source.positions[index]
+                results[index] = result
+                if on_result is not None:
+                    on_result(index, deepcopy(result))
+                if show_progress:
+                    print(f"[{len(results)}/{total}] {result.entry_key}", file=sys.stderr)
+        return [results[i] for i in range(total)]
 
     def _review_generation(self, results):
         """Identify the run by its original records, even for a shallow list copy.

@@ -5,7 +5,7 @@ import re
 import threading
 import time
 import xml.etree.ElementTree as ET
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from email.utils import parsedate_to_datetime
 from typing import Dict, Optional
 from urllib.parse import quote
@@ -161,22 +161,29 @@ class ProviderMixin:
     """One request at a time per provider, shared by all workers of this validator."""
 
     def _init_providers(self, delay, clock=None, sleep=None):
+        """Set per-provider request limits shared by all entries of one validator."""
         if not math.isfinite(delay) or delay < 0:
             raise ValueError("delay must be finite and nonnegative")
         self.delay = delay
         self._clock = clock or time.monotonic
         self._sleep = sleep or time.sleep
+        self._provider_stop: Optional[threading.Event] = None
         self._locks = {name: threading.Lock() for name in SOURCES}
         self._next_request = {name: 0.0 for name in SOURCES}
 
     def _request(self, source, url, params=None):
+        """Respect cooldowns and stop before another request when the review closes."""
         interval = max(self.delay, 5.0) if source == "arxiv" else self.delay
+        stop = self._provider_stop
         with self._locks[source]:
             for attempt in range(ATTEMPTS):
                 wait = self._next_request[source] - self._clock()
                 if wait > max(interval, 60):
                     raise requests.HTTPError("Provider requested an extended retry delay")
-                if wait > 0:
+                if stop is not None:
+                    if stop.wait(max(0, wait)):
+                        raise CancelledError()
+                elif wait > 0:
                     self._sleep(wait)
                 self._next_request[source] = self._clock() + interval
                 retry_after = None

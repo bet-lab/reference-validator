@@ -139,11 +139,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 delay=args.delay,
                 offline=args.offline,
             )
-            validator.validate_all(show_progress=not args.no_progress, max_workers=args.workers)
             if args.gui:
-                from .gui import run_gui
+                from .live import run_live_gui
 
-                return run_gui(validator, args.port)
+                return run_live_gui(
+                    validator,
+                    args.port,
+                    show_progress=not args.no_progress,
+                    max_workers=args.workers,
+                )
+            validator.validate_all(show_progress=not args.no_progress, max_workers=args.workers)
             citations = None
             if args.citations is not None:
                 bibliography_keys = (entry["ID"] for entry in validator.db.entries)

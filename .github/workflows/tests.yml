@@ -54,12 +54,47 @@ jobs:
           sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" \
             "$RUNNER_TEMP/wheel-env/bin/bibtex-validator" wheel-smoke.bib --offline --workers 1
           sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" \
-            "$RUNNER_TEMP/wheel-env/bin/python" -m validate_bibtex wheel-smoke.bib --offline --workers 1
-          "$RUNNER_TEMP/wheel-env/bin/python" - <<'PY'
+            "$RUNNER_TEMP/wheel-env/bin/python" -I -m validate_bibtex wheel-smoke.bib --offline --workers 1
+          "$RUNNER_TEMP/wheel-env/bin/python" -I - <<'PY'
           from pathlib import Path
           from reference_validator import gui
           from validate_bibtex import BibEntry, BibTeXValidator, LintMessage, ValidationResult, create_gui_app, main
 
           assert create_gui_app is gui.create_gui_app
-          assert Path(gui.__file__).with_name("review.html").is_file()
+          for filename in ("review.html", "review.js", "review.css"):
+              asset = Path(gui.__file__).with_name(filename)
+              assert asset.read_text(encoding="utf-8").strip(), f"Empty wheel asset: {asset}"
           PY
+
+  frontend:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '26.5.0'
+          package-manager-cache: false
+
+      - name: Install locked frontend dependencies and check Svelte
+        run: |
+          npm ci
+          npm run check
+          npm test
+
+      - name: Build and verify the tracked review assets
+        shell: bash
+        run: |
+          assets=(../reference_validator/review.{html,js,css})
+          git ls-files --error-unmatch -- "${assets[@]}"
+          # Clear the output paths so a build that omits an asset fails verification.
+          mv -- "${assets[@]}" "$RUNNER_TEMP/"
+          npm run build
+          git diff --exit-code --stat HEAD -- "${assets[@]}"

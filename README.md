@@ -45,12 +45,14 @@ bibtex-validator references.bib --report validation_report.txt
 # Lint locally and check citekeys from a compiled LaTeX manuscript
 bibtex-validator references.bib --offline --json --strict --citations manuscript.aux
 
-# Review and save individual fields in the local browser interface
+# Review references, queue fills, and save the queue in one write
 bibtex-validator references.bib --gui
 ```
 
 Prefix the command with `uv run` when using a uv project. The default lookup can send identifiers or search terms derived from the bibliography to [supported providers](docs/source/sources.md). The report shows lookup outcomes separately from the decision about which publication the evidence supports.
 
-`--update` and the GUI's bulk accept actions fill eligible missing fields on confirmed matches. Review selectable conflicts individually in the GUI. The GUI opens after validation and writes accepted edits to the input or the file specified by `--output`. See the [GUI guide](docs/source/gui.md) for review and undo behavior.
+The GUI opens as soon as local diagnostics are ready and shows progress as metadata checks run in the background. Use `--offline --gui` to review local findings with provider checks marked skipped. The Python installation includes the browser assets and requires no Node.js. See the [GUI guide](docs/source/gui.md).
+
+`--update` fills eligible missing fields on confirmed matches. In the GUI, queue these fills across entries and save them in one checked write. Select a provider and save each eligible conflict or other manual choice individually. The GUI writes to the input bibliography or the destination set by `--output`.
 
 `--strict` returns 3 for findings and 4 for incomplete checks. A normal run returns 0. Operational errors return 1 and invalid options return 2. See the [usage guide](https://bet-lab.github.io/reference-validator/usage.html) for the full options, exit codes, and citation check limits.
