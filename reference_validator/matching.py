@@ -60,7 +60,7 @@ ARXIV_UNPARSED = re.compile(
     r"|\d{4}\s*\.\s*\d|/\d{7}",
     re.IGNORECASE,
 )
-GRANT_NUMBER = re.compile(r"\bgrant\s+\d{4}\.\d{4,5}\b", re.IGNORECASE)
+GRANT_NUMBER = re.compile(r"\bgrant(?:\s+(?:no\.?|number|id))?[\s:#]+\d{4}\.\d+\b", re.IGNORECASE)
 
 
 def _identifier_text(value):

@@ -135,6 +135,7 @@ class MatchingTests(unittest.TestCase):
         forms = (
             "arXiv hep-th/9900001",
             "arXiv:2501.11111v1, 2501.22222v2",
+            "arXiv:2501.11111v1, grant No. 2025.12345, 2501.22222v2",
             r"arXiv:\unknown{2501.11111v1}",
             "arXiv preprint (2501.11111v1)",
             "arXiv:hep-th/9900001",
@@ -206,6 +207,9 @@ class MatchingTests(unittest.TestCase):
             ("eprint", "{2501.11111v1}"),
             ("note", "arXiv:2501.11111v1, grant 123456"),
             ("note", "arXiv:2501.11111v1, grant 2025.12345"),
+            ("note", "arXiv:2501.11111v1, grant No. 2025.12345"),
+            ("note", "arXiv:2501.11111v1, grant 2025.123456"),
+            ("note", "Grant number 2025.123456, arXiv:2501.11111v1"),
         ]:
             with self.subTest(field=field, text=text):
                 local = dict(IDENTITY, **{field: text})
