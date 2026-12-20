@@ -21,9 +21,9 @@ Select a reference to inspect its local diagnostics, match rationale, field prop
 | Filter | Shows |
 | --- | --- |
 | **All** | Every entry matching the search. |
-| **Needs attention** | Entries with local errors, duplicate citekeys, failed checks, or pending proposals, and entries whose match is not confirmed, such as an identity mismatch or a match that needs review. An offline review skips matching, so the skipped match alone does not count. |
+| **Needs attention** | Entries with local errors, duplicate citekeys, failed checks, or pending proposals, and entries whose match is neither confirmed nor skipped, such as an identity mismatch or a match that needs review. Entries still being checked and skipped matches, such as those in an offline review, do not count on their own. |
 | **Errors** | Entries with local errors or failed checks. |
-| **Conflicts** | Entries with pending proposals that would change a populated field, including minor differences from provider metadata. Saving or rejecting the proposal removes the entry. |
+| **Conflicts** | Entries with pending proposals that would change a populated field, including minor differences from provider metadata. An entry leaves this filter when its last such proposal is saved or rejected. |
 | **Fills** | Entries with proposed values for missing fields, including fields where providers disagree and you choose a value individually. |
 | **Verified** | Confirmed matches that need no attention. Local warnings, such as a missing recommended field, can remain. |
 | **Queued** | Entries with unsaved fills. |
@@ -50,7 +50,7 @@ Compile the manuscript, then pass its `.aux` or `.bcf` file with `--citations`. 
 
 A cited key that matches an entry's citekey resolves to that entry. Biber `.bcf` and biblatex `.aux` records resolve other keys through aliases in the bibliography's `ids` fields. If a cited alias belongs to several entries, the review names the entries and still reports independently missing citekeys. Alias ambiguity locks edits and prevents a citation coverage result. Keep the alias on the intended entry only, then recompile the manuscript and reopen the review.
 
-The check reads one citation file against one bibliography. Check whether a missing citekey is present in another `.bib` file used by the manuscript. Before removing an entry absent from the supplied file, check included `.aux` files and other documents that use the same bibliography. An unreadable or malformed citation file locks edits. The submission check never deletes entries. [Command-line citation check](usage.md#manuscript-checks-and-json)
+The check reads one citation file against one bibliography. Check whether a missing citekey is present in another `.bib` file used by the manuscript. Before removing an entry absent from the supplied file, check included `.aux` files and other documents that use the same bibliography. A citation file that cannot be read or parsed locks edits. The check skips `.aux` lines it does not recognize, so recompile the manuscript before reviewing. The submission check never deletes entries. [Command-line citation check](usage.md#manuscript-checks-and-json)
 
 ## Resuming a Draft
 

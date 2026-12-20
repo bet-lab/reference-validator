@@ -93,21 +93,33 @@ class CliTests(unittest.TestCase):
         self.assertTrue(json.loads(stdout)["incomplete"])
 
     def test_unusable_citation_file_is_explained_on_stderr(self):
-        """Print the reported citation error once on stderr whenever it sets the exit status."""
+        """Print the citation error once on stderr in every report form that sets the status."""
         malformed = self.directory / "paper.aux"
         malformed.write_text("\\citation{unfinished\n")
         missing = self.directory / "missing.bcf"
+        report = self.directory / "bibtex_report.txt"
+        cases = (
+            (("--json",), 1),
+            (("--strict", "--json"), 4),
+            ((), 1),
+            (("--report", report), 1),
+        )
         for artifact in (malformed, missing):
-            for options, expected in ((("--json",), 1), (("--strict", "--json"), 4)):
+            error = check_citations(artifact, ["paper"]).error
+            self.assertTrue(error)
+            for options, expected in cases:
                 with self.subTest(artifact=artifact.name, options=options):
                     code, stdout, stderr = self.run_cli(
                         "--offline", "--no-progress", "--citations", artifact, *options
                     )
-                    error = json.loads(stdout)["citations"]["error"]
                     self.assertEqual(code, expected)
-                    self.assertTrue(error)
                     errors = [line for line in stderr.splitlines() if line.startswith("Error:")]
                     self.assertEqual(errors, [f"Error: Citation check incomplete: {error}"])
+                    if "--json" in options:
+                        self.assertEqual(json.loads(stdout)["citations"]["error"], error)
+                    else:
+                        text = report.read_text() if "--report" in options else stdout
+                        self.assertIn(f"Citation check incomplete: {error}", text)
 
     def test_citation_error_is_explained_when_the_report_write_fails(self):
         """Keep every diagnostic when the report write fails after a refused update.

@@ -106,8 +106,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     """Run validation and return the documented exit status.
 
     The report goes to stdout or the report file, so JSON stdout stays report-only.
-    Progress and diagnostics go to stderr, including a refused update and an
-    unreadable or malformed citation file. With ``--gui`` the browser review shows
+    Progress and diagnostics go to stderr, including a refused update and a
+    citation file that cannot be read or parsed. With ``--gui`` the browser review shows
     citation errors instead, and the status is the server's.
     """
     parser = _parser()
