@@ -75,7 +75,7 @@ class UsageGuideTests(unittest.TestCase):
             declarations = rows.get(names, ((), ""))[0]
             for declaration in declarations:
                 with self.subTest(declaration=declaration):
-                    parts = declaration.split(" ")
+                    parts = declaration.split()
                     if not action.option_strings:
                         self.assertEqual(parts, [action.dest])
                     elif action.nargs == 0:

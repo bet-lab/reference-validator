@@ -98,9 +98,11 @@ class CliTests(unittest.TestCase):
         malformed.write_text("\\citation{unfinished\n")
         missing = self.directory / "missing.bcf"
         report = self.directory / "bibtex_report.txt"
+        json_report = self.directory / "bibtex_report.json"
         cases = (
             (("--json",), 1),
             (("--strict", "--json"), 4),
+            (("--json", "--report", json_report), 1),
             ((), 1),
             (("--report", report), 1),
         )
@@ -115,11 +117,13 @@ class CliTests(unittest.TestCase):
                     self.assertEqual(code, expected)
                     errors = [line for line in stderr.splitlines() if line.startswith("Error:")]
                     self.assertEqual(errors, [f"Error: Citation check incomplete: {error}"])
+                    delivered = options[-1].read_text() if "--report" in options else stdout
+                    if "--report" in options:
+                        self.assertEqual(stdout, "")
                     if "--json" in options:
-                        self.assertEqual(json.loads(stdout)["citations"]["error"], error)
+                        self.assertEqual(json.loads(delivered)["citations"]["error"], error)
                     else:
-                        text = report.read_text() if "--report" in options else stdout
-                        self.assertIn(f"Citation check incomplete: {error}", text)
+                        self.assertIn(f"Citation check incomplete: {error}", delivered)
 
     def test_citation_error_is_explained_when_the_report_write_fails(self):
         """Keep every diagnostic when the report write fails after a refused update.
