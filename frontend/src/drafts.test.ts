@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test, { afterEach, beforeEach } from "node:test";
 import type { Entry, Review } from "./api.ts";
-import { DraftConflict, DraftSession } from "./drafts.ts";
+import { DraftConflict, DraftSession, DraftUnavailable } from "./drafts.ts";
 
 import type { Fill } from "./review.ts";
 
@@ -340,4 +340,104 @@ test("direct saves with no draft leave bounded migration history and invalidate 
   assert.equal(active.changed(), false);
   assert.ok(localStorage.length <= 1);
   assert.ok((localStorage.getItem(storageKey())?.length ?? Infinity) <= 8192);
+});
+
+test("a queued decision during a pending server save cannot revive its source draft", async () => {
+  const initial = review(row());
+  const owner = new DraftSession(initial);
+  const other = new DraftSession(initial);
+  const after = { ...initial, revision: "saved", storage_key: "2".repeat(64) };
+  let concurrent: ReturnType<DraftSession["update"]> | undefined;
+  const saved = await owner.commit(
+    async () => {
+      concurrent = other.update(initial, { queue: [fill], deferred: [] });
+      return after;
+    },
+    { queue: [], deferred: [] },
+  );
+  assert.ok(!(saved instanceof DraftConflict));
+  assert.equal(saved.review, after);
+  assert.equal(saved.error, undefined);
+  assert.ok((await concurrent) instanceof DraftConflict);
+  assert.equal(readDraft(initial), null);
+  assert.equal(readDraft(after), null);
+});
+
+test("a same-key acknowledgement invalidates prior tabs and delayed reads without storing revisions", async () => {
+  const initial = review(row());
+  const owner = new DraftSession(initial);
+  const other = new DraftSession(initial);
+  const after = { ...initial, revision: "saved-despite-identical-file" };
+  const empty = { queue: [], deferred: [] };
+  const delayed = await DraftSession.load(async () => {
+    const saved = await owner.commit(async () => after, empty);
+    assert.ok(!(saved instanceof DraftConflict));
+    assert.equal(saved.error, undefined);
+    return initial;
+  });
+  assert.ok(other.changed());
+  assert.ok(delayed.session.changed());
+  assert.ok((await delayed.session.update(initial, empty)) instanceof DraftConflict);
+  assert.equal(owner.changed(), false);
+  assert.equal(new DraftSession(after).changed(), false);
+  assert.ok(!JSON.stringify(localStorage).includes(after.revision));
+});
+
+test("a stale tab never submits and a failed request cannot run twice or clear the queue", async () => {
+  const initial = review(row());
+  const owner = new DraftSession(initial);
+  const other = new DraftSession(initial);
+  const choices = { queue: [fill], deferred: [] };
+  let attempts = 0;
+  const refused = async () => {
+    attempts++;
+    throw new Error("request refused");
+  };
+  assert.equal(await owner.update(initial, choices), undefined);
+  assert.ok((await other.commit(refused, choices)) instanceof DraftConflict);
+  assert.equal(attempts, 0);
+  await assert.rejects(owner.commit(refused, choices), /request refused/);
+  assert.equal(attempts, 1);
+  assert.deepEqual(readDraft(initial)?.queue, [fill]);
+  assert.equal(owner.changed(), false);
+});
+
+test("a preexisting target draft survives a server acknowledgement and the old tab is invalidated", async () => {
+  const initial = review(row());
+  const target = { ...initial, revision: "saved", storage_key: "2".repeat(64) };
+  assert.ok(await writeDraft(target, [], ["paper"]));
+  const owner = new DraftSession(initial);
+  const other = new DraftSession(initial);
+  const saved = await owner.commit(async () => target, { queue: [], deferred: [] });
+  assert.ok(!(saved instanceof DraftConflict));
+  assert.equal(saved.review, target);
+  assert.ok(saved.error instanceof DraftConflict);
+  assert.deepEqual(readDraft(target)?.deferred, ["paper"]);
+  assert.ok(other.changed());
+});
+
+test("a missing Web Lock still permits one reviewed server request without replacing a draft", async () => {
+  const initial = review(row());
+  assert.ok(await writeDraft(initial, [fill], []));
+  const owner = new DraftSession(initial);
+  const previous = Object.getOwnPropertyDescriptor(navigator, "locks");
+  let attempts = 0;
+  Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
+  try {
+    const saved = await owner.commit(
+      async () => {
+        attempts++;
+        return { ...initial, revision: "saved" };
+      },
+      { queue: [], deferred: [] },
+    );
+    assert.ok(!(saved instanceof DraftConflict));
+    assert.equal(saved.review.revision, "saved");
+    assert.ok(saved.error instanceof DraftUnavailable);
+    assert.equal(attempts, 1);
+    assert.deepEqual(readDraft(initial)?.queue, [fill]);
+  } finally {
+    if (previous) Object.defineProperty(navigator, "locks", previous);
+    else Reflect.deleteProperty(navigator, "locks");
+  }
 });

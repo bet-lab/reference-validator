@@ -40,7 +40,7 @@ Some findings have no selectable correction. Inspect the rationale and provider 
 - In-place saves compare against the current input. A separate output that already exists is compared against its current contents, so the diff shows what will be replaced. For a new output, the diff compares against the input bibliography.
 - Use **Undo save** in the confirmation notice to review and confirm a new diff. Undoing a batch restores its saved fields together. **Restore original** restores one saved field. **Undo rejection** returns a dismissed proposal to review without writing the bibliography.
 
-Queueing and previewing leave the files untouched. If another tab changes the saved draft, saves the bibliography, or undoes a save, reload when prompted before continuing. Reloading discards unsaved choices in the stale tab. If the input or destination changes on disk, restart validation. A refused batch leaves the destination and queue as they were.
+Queueing and previewing leave the files untouched. Reload if the review reports a conflict with another tab. A confirmed save can change the review even when the destination already matches. The reload prompt warns that unsaved choices in the current tab will be lost. If the input or destination changes on disk, restart validation. A refused batch leaves the destination and queue as they were.
 
 On a narrow screen, choose **Checks** in the header to open submission checks. The queue controls appear below the header when there are eligible or queued fields. Choose **List** to return from a reference to the list.
 
@@ -54,7 +54,7 @@ The check reads one citation file against one bibliography. Check whether a miss
 
 ## Resuming a Draft
 
-Choose **Review later** to mark a reference and find it again under **Deferred**. The review keeps queued fills, rejections, and deferrals in browser-local storage when available. To resume, reopen the review in the same browser profile and at the same local address and port. The input and destination paths and contents, and the online or offline mode, must match. Wait for validation and choose **Resume**. Only choices that still match the current review are restored.
+Choose **Review later** to mark a reference and find it again under **Deferred**. Drafts can save queued fills, rejections, and deferrals when the browser provides local storage and Web Locks. If draft saving is unavailable, keep the tab open to retain your current choices. To resume a saved draft, reopen the review in the same browser profile and at the same local address and port. The input and destination paths and contents, and the online or offline mode, must match. Wait for validation and choose **Resume**. Only choices that still match the current review are restored.
 
 Resuming a draft restores review decisions. A separate save confirmation is required to write the bibliography. Drafts expire after 30 days, and the browser keeps up to eight recent drafts per address and port. Select the output filename in the header to open **File and draft settings**, then choose **Clear saved draft** to remove the browser copy for this review. Your current choices and bibliography stay unchanged.
 

@@ -37,7 +37,7 @@
   let draft = $state.raw<Draft | null>(null);
   let drafts: DraftSession;
   let draftError = $state.raw<DraftConflict | DraftUnavailable>();
-  let writingDraft = $state(0);
+  let writingDraft = $state(false);
   const conflict = $derived(draftError instanceof DraftConflict);
   const selected = new SvelteMap<string, Proposal>();
   let busy = $state(false);
@@ -70,7 +70,7 @@
   const currentChecking = $derived(current?.checking);
   const finalRevision = $derived(review?.progress.running ? undefined : review?.revision);
   const nextReview = $derived(nextAttention(results, position));
-  const locked = $derived(!review || review.progress.running || !!review.issues.length || !!failed || busy || stale || conflict || !!draft || !!pending);
+  const locked = $derived(!review || review.progress.running || !!review.issues.length || !!failed || busy || writingDraft || stale || conflict || !!draft || !!pending);
   const fills = $derived(availableFills(all, selected, queuedFields));
   const here = $derived(fills.filter((fill) => fill.entry_key === current?.key));
 
@@ -83,8 +83,7 @@
         const progress = await readProgress(signal);
         if (progress.running && progress.completed === review.progress.completed) return;
       }
-      review = await readReview(signal);
-      if (!review.progress.running) openDraft(review);
+      await openReview(() => readReview(signal));
     } catch (error) {
       if (!signal.aborted) loadError = String(error);
     }
@@ -138,8 +137,8 @@
     busy = true;
     editError = "";
     try {
-      review = await retryFailed(review.revision, page.signal);
-      openDraft(review);
+      const { revision } = review;
+      await openReview(() => retryFailed(revision, page.signal));
       if (!failed) notice = { message: "Failed checks completed." };
     } catch (error) {
       editError = String(error);
@@ -148,11 +147,14 @@
     }
   }
 
-  /** Observe the browser copy once per completed review, before any decisions in this tab. */
-  function openDraft(snapshot: Review) {
-    drafts = new DraftSession(snapshot);
+  /** Align draft history with the start of the read, including responses delayed past a save. */
+  async function openReview(read: () => Promise<Review>) {
+    const loaded = await DraftSession.load(read);
+    review = loaded.review;
+    if (review.progress.running) return;
+    drafts = loaded.session;
     draft = drafts.draft;
-    draftError = undefined;
+    draftError = drafts.changed() ? new DraftConflict() : undefined;
   }
 
   /** Check before an edit and again in the storage lock when publishing the result. */
@@ -161,44 +163,74 @@
     return conflict;
   }
 
-  /** Persist only explicit decisions, migrating the draft when a write changes its identity. */
-  async function remember() {
-    if (!review || draft) return;
-    writingDraft++;
-    draftError = await drafts.update(review, { queue, deferred });
-    writingDraft--;
+  /** Wait for any other tab's save before displaying a local change as accepted. */
+  async function remember(nextQueue: Fill[], nextDeferred: string[]) {
+    if (!review || draft || writingDraft) return;
+    writingDraft = true;
+    try {
+      draftError = await drafts.update(review, { queue: nextQueue, deferred: nextDeferred });
+      if (conflict) return;
+      const index = position;
+      const key = currentKey;
+      queue = nextQueue;
+      deferred = nextDeferred;
+      if (key !== currentKey) select(Math.min(index, results.length - 1));
+    } finally {
+      writingDraft = false;
+    }
   }
 
   /** Forget the browser copy without changing the working queue, session choices or bibliography. */
   async function forget() {
-    if (!review || busy || review.progress.running || conflict) return;
-    writingDraft++;
-    draftError = await drafts.update(review);
-    writingDraft--;
-    if (!draftError) draft = null;
-    files?.close();
+    if (!review || busy || writingDraft || review.progress.running || conflict) return;
+    writingDraft = true;
+    try {
+      draftError = await drafts.update(review);
+      if (!draftError) draft = null;
+      files?.close();
+    } finally {
+      writingDraft = false;
+    }
   }
 
-  /** Publish only the server's acknowledged rows and the matching new draft identity. */
-  function apply(before: Review, result: Awaited<ReturnType<typeof submit>>) {
-    const { changed, ...receipt } = result;
-    review = { ...before, entries: mergeRows(before.entries, changed), ...receipt };
+  /** Keep the final stale check, request and draft publication together under one browser lock. */
+  async function mutate(before: Review, request: () => ReturnType<typeof submit>, nextQueue: Fill[], nextDeferred: string[]) {
+    const result = await drafts.commit(async () => {
+      const { changed, revision, storage_key } = await request();
+      return { ...before, entries: mergeRows(before.entries, changed), revision, storage_key };
+    }, { queue: nextQueue, deferred: nextDeferred });
+    if (result instanceof DraftConflict) {
+      draftError = result;
+      return false;
+    }
+    const index = position;
+    const key = currentKey;
+    review = result.review;
+    draftError = result.error;
+    queue = nextQueue;
+    deferred = nextDeferred;
+    if (key !== currentKey) select(Math.min(index, results.length - 1));
+    return true;
   }
 
   /** Restore local progress only after any session-only rejections have been acknowledged. */
   async function resume() {
-    if (!review || !draft || busy || stale || draftChanged()) return;
+    if (!review || !draft || busy || writingDraft || stale || draftChanged()) return;
     busy = true;
     editError = "";
     try {
-      const previous = review;
-      if (draft.rejected.length) {
-        apply(previous, await resumeRejected(draft.rejected, previous.revision, page.signal));
+      const { revision } = review;
+      const { rejected, queue: resumedQueue, deferred: resumedDeferred } = draft;
+      if (rejected.length) {
+        const accepted = await mutate(review, () => resumeRejected(rejected, revision, page.signal), resumedQueue, resumedDeferred);
+        if (!accepted) return;
+      } else {
+        draftError = await drafts.update(review, draft);
+        if (conflict) return;
+        queue = resumedQueue;
+        deferred = resumedDeferred;
       }
-      queue = draft.queue;
-      deferred = draft.deferred;
       draft = null;
-      await remember();
       if (!draftError) notice = { message: "Draft resumed. No file was written." };
     } catch (error) {
       editError = String(error);
@@ -248,14 +280,8 @@
     busy = true;
     editError = "";
     try {
-      const previous = review;
-      const result = await submit(command, revision, page.signal);
-      const index = position;
-      const key = currentKey;
-      apply(previous, result);
-      if ("changes" in command) queue = [];
-      if (key !== currentKey) select(Math.min(index, results.length - 1));
-      await remember();
+      const accepted = await mutate(review, () => submit(command, revision, page.signal), "changes" in command ? [] : queue, deferred);
+      if (!accepted) return;
       notice = "restores" in command ? { message } : {
         message,
         undo: undoFor(command),
@@ -313,27 +339,21 @@
   /** Only stage pending automatic fields. Do not submit, even for a single fill. */
   function stage(items: Fill[]) {
     if (locked || !items.length || draftChanged()) return;
-    queue = [...queue, ...items];
-    return remember();
+    return remember([...queue, ...items], deferred);
   }
 
   /** Discard one or all browser-local choices without touching the file. */
   function undo(fill?: Fill) {
-    if (busy || pending || draftChanged()) return;
-    const index = position;
-    const key = currentKey;
-    queue = fill ? queue.filter((item) => item.entry_key !== fill.entry_key || item.field !== fill.field) : [];
-    if (key !== currentKey) select(Math.min(index, results.length - 1));
-    return remember();
+    if (busy || writingDraft || pending || draftChanged()) return;
+    const items = fill ? queue.filter((item) => item.entry_key !== fill.entry_key || item.field !== fill.field) : [];
+    return remember(items, deferred);
   }
 
   /** Mark a unique reference for later without accepting or dismissing its proposals. */
   function defer(key: string) {
     if (locked || currentDuplicate || draftChanged()) return;
-    const index = position;
-    deferred = deferredKeys.has(key) ? deferred.filter((item) => item !== key) : [...deferred, key];
-    if (key !== currentKey) select(Math.min(index, results.length - 1));
-    return remember();
+    const entries = deferredKeys.has(key) ? deferred.filter((item) => item !== key) : [...deferred, key];
+    return remember(queue, entries);
   }
 
   /** Warn when leaving could lose progress or interrupt an unacknowledged request. */
@@ -418,7 +438,7 @@
   {#if loadError}
     <div class="alert" role="alert">{loadError} <button type="button" onclick={retry}>Retry</button></div>
   {/if}
-  {#if stale}
+  {#if stale && !conflict}
     <div class="alert" role="alert">This review has changed. Reload to get the current version.
       <button type="button" onclick={() => window.location.reload()}>Reload</button>
     </div>
@@ -432,8 +452,8 @@
   {#if draftError}
     <div class="alert" role="alert">
       <span>{draftError.message}</span>
-      {#if conflict && !stale}
-        <button type="button" disabled={busy || !!writingDraft} onclick={() => window.location.reload()}>Reload</button>
+      {#if conflict}
+        <button type="button" disabled={busy || writingDraft} onclick={() => window.location.reload()}>Reload</button>
       {/if}
     </div>
   {/if}
@@ -451,8 +471,8 @@
     {#if draft && !conflict}
       <div class="notice" role="status">
         <span><strong>Resume browser draft?</strong> {draft.queue.length} queued {draft.queue.length === 1 ? "field" : "fields"} · {draft.rejected.length} rejected · {draft.deferred.length} deferred</span>
-        <button type="button" class="primary" disabled={busy || stale || !!writingDraft} onclick={resume}>Resume</button>
-        <button type="button" disabled={busy || !!writingDraft} onclick={forget}>Discard</button>
+        <button type="button" class="primary" disabled={busy || stale || writingDraft} onclick={resume}>Resume</button>
+        <button type="button" disabled={busy || writingDraft} onclick={forget}>Discard</button>
       </div>
     {/if}
     {#if review.issues.length || failed}
@@ -470,7 +490,7 @@
       <div class="notice">You can review entries now. Editing unlocks when validation finishes.</div>
     {/if}
     {#if fills.length || queue.length}
-      <Queue {results} {fills} {queue} {stage} {locked} busy={busy || conflict} show={() => reset("", "Queued")}
+      <Queue {results} {fills} {queue} {stage} {locked} busy={busy || writingDraft || conflict} show={() => reset("", "Queued")}
         clear={() => undo()} save={() => edit({ changes: queue }, `Saved ${fieldCount(queue)}.`)} />
     {/if}
     <nav id="filters" aria-label="Filter references">
@@ -501,7 +521,7 @@
               <div class="alert" role="alert">{entryError} <button type="button" onclick={() => reloadEntry++}>Retry</button></div>
             {:else if detail && detail.entry_key === current.key}
               <Reference {detail} locked={locked || detail.revision !== review.revision} {here} {queue} {selected}
-                {stage} {undo} {edit} busy={busy || conflict} {defer} deferred={deferredKeys.has(current.key)} />
+                {stage} {undo} {edit} busy={busy || writingDraft || conflict} {defer} deferred={deferredKeys.has(current.key)} />
             {:else}
               <p role="status">{stale ? "This entry is out of date." : "Loading entry…"}</p>
             {/if}
@@ -534,7 +554,7 @@
       <code>{review.destination}</code>
     </div>
     <p>Queued fields, rejections and deferred references are saved in this browser. Clearing the draft leaves your current review and files unchanged.</p>
-    <button type="button" disabled={busy || review.progress.running || conflict || !!writingDraft} onclick={forget}>Clear saved draft</button>
+    <button type="button" disabled={busy || review.progress.running || conflict || writingDraft} onclick={forget}>Clear saved draft</button>
   </dialog>
 {/if}
 <dialog bind:this={shortcuts} aria-labelledby="help-title">

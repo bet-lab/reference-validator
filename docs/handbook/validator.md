@@ -28,7 +28,9 @@ Browser edits include the revision the client reviewed. The API rejects stale re
 
 CLI updates, GUI saves, and restores use the same writer. It checks input and destination snapshots, patches exact source spans, reparses the candidate, and atomically replaces the destination. GUI previews use the same patch and checks. The unified diff compares the candidate with the destination's current contents, or with the input when the destination is new. Confirming uses the current revision and rechecks the snapshots. The GUI advances saved state after the writer succeeds.
 
-The draft store uses an opaque review identity derived from source and destination paths and contents and validation mode. It scopes queued, rejected, and deferred choices to the current browser origin. A bounded history of recent draft migrations stores opaque identities and a sequence number so that stale tabs can prompt for a reload. Resume requires an explicit action and rechecks eligibility and proposal identity. Resuming changes review state only. Saving requires a separate confirmation. [Draft store](../../frontend/src/drafts.ts)
+The draft store uses an opaque review identity derived from source and destination paths and contents and validation mode. With browser storage and Web Locks available, a lock serializes draft decisions and review edits across tabs on the same origin. A bounded history records opaque review identities and a sequence number for acknowledged edits. This lets tabs detect a stale review when its revision advances, even if the destination bytes are identical.
+
+Draft recovery depends on browser storage and Web Locks. If either is unavailable, the active tab can continue in memory. Resuming requires an explicit action and rechecks eligibility and proposal identity. File writes still require separate confirmation. [Draft store](../../frontend/src/drafts.ts)
 
 ## Verification
 

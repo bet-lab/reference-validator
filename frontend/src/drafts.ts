@@ -16,8 +16,8 @@ const history = v.strictObject({
 });
 type History = v.InferOutput<typeof history>;
 
-/** An empty draft can look unchanged after a file save. Track the source of each key migration. */
-function migrations(): History {
+/** Track acknowledged revisions by source key, including saves with identical destination bytes. */
+function historyOfChanges(): History {
   const raw = localStorage.getItem(historyKey);
   if (raw && raw.length <= 8192) {
     try {
@@ -194,6 +194,23 @@ export class DraftUnavailable {
   readonly message = "Could not update the draft in this browser. Keep this tab open.";
 }
 
+/**
+ * One lock covers the final check, any server request and the corresponding draft update.
+ * If acquiring the lock fails, allow in-memory work only. Never retry a started operation.
+ */
+async function serialized<T>(operation: (locked: boolean) => Promise<T>) {
+  let started = false;
+  try {
+    return await navigator.locks.request(prefix, () => {
+      started = true;
+      return operation(true);
+    });
+  } catch (error) {
+    if (started) throw error;
+    return operation(false);
+  }
+}
+
 /** Track the exact draft observed at load and each successful write in this tab. */
 export class DraftSession {
   #key: string;
@@ -207,13 +224,27 @@ export class DraftSession {
     this.draft = null;
     if (!opaqueKey.test(review.storage_key)) return;
     try {
-      this.#sequence = migrations().sequence;
+      this.#sequence = historyOfChanges().sequence;
       this.#expected = localStorage.getItem(this.#key);
       this.draft = readDraft(review, this.#expected);
     } catch {
       // An unreadable key must never be treated as an empty draft.
       this.#expected = undefined;
     }
+  }
+
+  /** Remember the start of a list request so late responses cannot adopt a later edit's history. */
+  static async load(read: () => Promise<Review>) {
+    let sequence: number | undefined;
+    try {
+      sequence = historyOfChanges().sequence;
+    } catch {
+      // A blocked browser store does not prevent a read-only snapshot or in-memory edits.
+    }
+    const review = await read();
+    const session = new DraftSession(review);
+    if (sequence !== undefined) session.#sequence = sequence;
+    return { review, session };
   }
 
   /** A tab older than the bounded history must reload instead of guessing which keys moved. */
@@ -230,49 +261,64 @@ export class DraftSession {
   /** Detect stale decisions before submitting an irreversible server action. */
   changed(): boolean {
     try {
-      return this.#expected !== undefined && this.#stale(migrations());
+      return this.#expected !== undefined && this.#stale(historyOfChanges());
     } catch {
       return false;
     }
   }
 
   /**
-   * Serialize storage updates across same-origin tabs, including pruning and key migrations.
-   * No decisions means explicit discard. Never claim an existing destination on migration.
+   * Refuse stale requests before submitting. After acknowledgement, return the updated review
+   * even if draft persistence fails, so the caller never offers to repeat a completed write.
    */
+  async commit(submit: () => Promise<Review>, decisions: Decisions) {
+    return serialized(async (locked) => {
+      if (this.changed()) return new DraftConflict();
+      const review = await submit();
+      const error = locked ? this.#publish(review, decisions, true) : new DraftUnavailable();
+      return { review, error };
+    });
+  }
+
+  /** Serialize a browser-only change or explicit discard with pending server actions. */
   async update(review: Review, decisions?: Decisions) {
-    if (!opaqueKey.test(review.storage_key) || (decisions && !complete(review)))
+    return serialized(async (locked) =>
+      locked ? this.#publish(review, decisions, false) : new DraftUnavailable(),
+    );
+  }
+
+  /** Called only while holding the origin lock. Never replace an unrelated destination draft. */
+  #publish(review: Review, decisions: Decisions | undefined, acknowledged: boolean) {
+    if (
+      this.#expected === undefined ||
+      !opaqueKey.test(review.storage_key) ||
+      (decisions && !complete(review))
+    )
       return new DraftUnavailable();
     const key = prefix + review.storage_key;
     try {
-      return await navigator.locks.request(prefix, () => {
-        if (this.#expected === undefined) return new DraftUnavailable();
-        const moving = key !== this.#key;
-        const recent = migrations();
-        if (this.#stale(recent) || (moving && localStorage.getItem(key) !== null))
-          return new DraftConflict();
-        if (moving) {
-          // Publish before retiring the old draft, including when both drafts are empty.
-          recent.sequence++;
-          recent.sources = [this.#key.slice(prefix.length), ...recent.sources].slice(
-            0,
-            historyLimit,
-          );
-          localStorage.setItem(historyKey, JSON.stringify(recent));
-        }
-        this.#sequence = recent.sequence;
-        const raw = decisions ? encode(review, decisions) : null;
-        if (raw === null) localStorage.removeItem(key);
-        else {
-          if (raw.length > maxLength) return new DraftUnavailable();
-          localStorage.setItem(key, raw);
-        }
-        if (moving) localStorage.removeItem(this.#key);
-        this.#key = key;
-        this.#expected = raw;
-        if (raw !== null) prune(key);
-        return undefined;
-      });
+      const moving = key !== this.#key;
+      const recent = historyOfChanges();
+      const conflict = this.#stale(recent) || (moving && localStorage.getItem(key) !== null);
+      if (acknowledged || (moving && !conflict)) {
+        // A server change invalidates other tabs even when no draft can be migrated.
+        recent.sequence++;
+        recent.sources = [this.#key.slice(prefix.length), ...recent.sources].slice(0, historyLimit);
+        localStorage.setItem(historyKey, JSON.stringify(recent));
+      }
+      if (conflict) return new DraftConflict();
+      this.#sequence = recent.sequence;
+      const raw = decisions ? encode(review, decisions) : null;
+      if (raw === null) localStorage.removeItem(key);
+      else {
+        if (raw.length > maxLength) return new DraftUnavailable();
+        localStorage.setItem(key, raw);
+      }
+      if (moving) localStorage.removeItem(this.#key);
+      this.#key = key;
+      this.#expected = raw;
+      if (raw !== null) prune(key);
+      return undefined;
     } catch {
       return new DraftUnavailable();
     }

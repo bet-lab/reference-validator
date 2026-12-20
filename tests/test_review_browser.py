@@ -56,12 +56,14 @@ class ReviewBrowserTests(unittest.TestCase):
         cls.browser = playwright.chromium.launch(channel="chrome", headless=True)
         cls.addClassCleanup(cls.browser.close)
 
-    def open_review(self, contents=SOURCE):
+    def open_review(self, contents=SOURCE, destination_contents=None):
         """Route browser traffic through FastAPI without a listening socket."""
         directory = Path(self.enterContext(TemporaryDirectory()))
         self.source = directory / "original.bib"
         self.destination = directory / "reviewed.bib"
         self.source.write_bytes(contents.encode("utf-8"))
+        if destination_contents is not None:
+            self.destination.write_bytes(destination_contents)
         validator = BibTeXValidator(self.source, output_file=self.destination)
         self.enterContext(patch.object(validator, "lookup", side_effect=confirmed))
         results = validator.validate_all(show_progress=False)
@@ -199,6 +201,62 @@ class ReviewBrowserTests(unittest.TestCase):
         other.reload()
         expect(other.get_by_role("status").filter(has_text="1 queued field")).to_be_visible()
         self.assertNotIn(b"volume = {9}", self.destination.read_bytes())
+
+    def test_old_tab_warns_after_queuing_during_confirmed_save(self):
+        """A sibling's decision during an in-flight save must not keep its old review writable."""
+        first = self.open_review(
+            SOURCE.replace("doi = {10.1234/demand}\n", "doi = {10.1234/demand},\n  volume = {5}\n")
+        )
+        other = first.context.new_page()
+        other.goto(ORIGIN + "/")
+        second = other.get_by_role("button", name=re.compile(SECOND_TITLE))
+        second.click()
+        queue = other.get_by_role("button", name="Queue", exact=True)
+        expect(queue).to_be_enabled()
+
+        paused = []
+        first.route("**/api/save", paused.append)
+        self.detail.get_by_role("button", name="Save", exact=True).click()
+        with first.expect_request("**/api/save"):
+            first.get_by_role("button", name="Confirm save").click()
+        queue.click()
+        self.assertFalse(self.destination.exists())
+        self.assertEqual(len(paused), 1)
+        paused[0].fallback()
+        expect(first.get_by_role("status").filter(has_text=re.compile(r"\bSaved\b"))).to_be_visible()
+        self.assertIn(b"volume = {7}", self.destination.read_bytes())
+        self.assertNotIn(b"volume = {9}", self.destination.read_bytes())
+
+        defer = other.get_by_role("button", name="Review later")
+        if defer.is_enabled():
+            defer.click()
+        conflict = other.get_by_role("alert").filter(has_text=re.compile(r"reload", re.I))
+        expect(conflict.get_by_role("button", name="Reload")).to_be_visible()
+        expect(second).not_to_contain_text("Deferred")
+
+    def test_old_tab_warns_after_confirmed_save_with_identical_destination(self):
+        """An unchanged file can still advance the review and invalidate an old tab's proposals."""
+        candidate = SOURCE.replace(
+            "doi = {10.1234/demand}\n", "doi = {10.1234/demand},\n  volume = {7}\n"
+        ).encode("utf-8")
+        first = self.open_review(destination_contents=candidate)
+        other = first.context.new_page()
+        other.goto(ORIGIN + "/")
+        queue = other.get_by_role("button", name="Queue", exact=True)
+        expect(queue).to_be_enabled()
+        self.detail.get_by_role("button", name="Queue", exact=True).click()
+        first.get_by_role("button", name=re.compile(r"^Save queued\b")).click()
+        preview = first.get_by_role("dialog", name="Review BibTeX changes")
+        expect(preview).to_contain_text("The destination already matches these changes.")
+        preview.get_by_role("button", name="Confirm save").click()
+        expect(first.get_by_role("button", name="Undo save")).to_be_enabled()
+        self.assertEqual(self.destination.read_bytes(), candidate)
+
+        if queue.is_enabled():
+            queue.click()
+        conflict = other.get_by_role("alert").filter(has_text=re.compile(r"reload", re.I))
+        expect(conflict.get_by_role("button", name="Reload")).to_be_visible()
+        expect(other.get_by_role("button", name="Show all queued")).to_have_count(0)
 
     def test_same_line_duplicate_rows_have_independent_positions(self):
         """A duplicate on the same line must not trap J or redirect a submission finding."""
