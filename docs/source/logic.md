@@ -16,6 +16,27 @@ flowchart TD
 
 The validator reads UTF-8 source and checks source boundaries against the parsed entries. It reports duplicate citekeys, duplicate fields, and unparsed declarations. Linting uses a normalized copy of the fields. Entry checks can run in parallel, but results stay in source order and include entries whose checks raised an exception.
 
+### Local checks
+
+Local checks need no provider, so they also run with `--offline`. Each entry type has required fields, reported as errors, and recommended fields, reported as warnings. A blank field counts as missing.
+
+| Entry type | Required (error) | Recommended (warning) |
+| --- | --- | --- |
+| `article` | `author`, `title`, `journal`, `year` | `volume`, `pages` |
+| `book` | `title`, `year`, and `author` or `editor` | |
+| `inproceedings`, `conference` | `author`, `title`, `booktitle`, `year`, `pages` | |
+| `incollection` | `author`, `title`, `booktitle`, `year`, `pages` | `chapter` |
+| `inbook` | `title`, `year`, `chapter`, `pages`, and `author` or `editor` | |
+| `proceedings`, `manual`, `booklet` | `title`, `year` | |
+| `techreport`, `report` | `author`, `title`, `institution`, `year` | `number` |
+| `mastersthesis`, `phdthesis` | `author`, `title`, `school`, `year` | |
+| `unpublished` | `author`, `title`, `note`, `year` | |
+| `misc`, `online` | `year` | |
+
+Entry types are matched without regard to case. Other types, such as `@dataset`, have no field rules. Before checking, the validator reads biblatex `journaltitle` as `journal`, `location` as `address`, and the first four-digit year in `date` as `year`. A biblatex article with `journaltitle` and `date = {2020-01-02}` therefore passes the `journal` and `year` checks. An `inproceedings` or `proceedings` entry without `booktitle` also receives a warning when its `note` or `howpublished` contains "presented at" or "submitted to".
+
+The JSON report gives each finding a code: `missing_required`, `missing_required_any` for an author-or-editor pair, `missing_recommended`, or `venue_unstructured`. In strict mode, errors and warnings both return [exit code 3](usage.md#exit-codes).
+
 ### Lookup and matching
 
 The validator records whether each provider found a record, found no record, failed, or was skipped. A record with a matching DOI, arXiv ID, or PMID establishes that the identifier resolved. To confirm the cited work, the validator also requires agreement on normalized title, author list, and year.
@@ -30,7 +51,9 @@ Where discovery is needed, search results can suggest an identifier for a separa
 
 Entries containing `crossref` or `xdata` are review-only. A field that looks missing locally may inherit a value from another record. The validator reports lookup evidence for these entries and offers no edits that could override inherited values.
 
-A proposal records the field, original value, candidate value, provider, and match rationale. The validator limits proposals to fields supported by the confirmed evidence. Automatic edits fill missing fields with a single candidate value. Conflicting candidate values and eligible changes to populated fields require an individual choice. Populated DOI and arXiv identifiers, title, author, and year are protected from replacement by the validator.
+A proposal records the field, original value, candidate value, provider, and match rationale. Proposals come only from confirmed evidence and cover `doi`, `journal`, `booktitle`, `publisher`, `volume`, `number`, `pages`, `issn`, `isbn`, and `url`, and from arXiv, `eprint` and `eprinttype`. The validator never proposes `title`, `author`, or `year`, and proposes `doi`, `eprint`, or `eprinttype` only when that field is empty. An entry with `journaltitle` receives no `journal` proposal, and one with `archiveprefix` receives no `eprinttype` proposal.
+
+Automatic edits fill missing fields with a single candidate value. Conflicting candidate values and eligible changes to populated fields require an individual choice.
 
 Provider evidence retains the original spelling. In publication text proposals, the validator escapes `&`, `%`, `#`, `$`, and `_` once for LaTeX. For example, both `Energy & Buildings` and `Energy \& Buildings` yield `Energy \& Buildings`. This conversion leaves local text, DOIs, URLs, and eprint fields alone.
 

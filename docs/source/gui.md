@@ -35,7 +35,7 @@ Some findings have no selectable correction. Inspect the rationale and provider 
 
 ## Saving Changes
 
-- Choose **Queue** for one eligible missing field, **Queue results** for every page matching the current search and filter, or **Queue all** for the entire bibliography. **Show all queued** clears the search and shows every queued reference.
+- Choose **Queue** for one eligible missing field, **Queue fills** in a reference for all of its eligible fields, **Queue results** for every page matching the current search and filter, or **Queue all** for the entire bibliography. **Show all queued** clears the search and shows every queued reference. **Clear queue** empties the queue without changing either file.
 - **Save queued** previews all queued fields, including hidden ones. Read the unified BibTeX diff and check the destination before choosing **Confirm save**. For a selectable conflict or other manual proposal, choose a provider and preview and confirm that field separately.
 - In-place saves compare against the current input. A separate output that already exists is compared against its current contents, so the diff shows what will be replaced. For a new output, the diff compares against the input bibliography.
 - Use **Undo save** in the confirmation notice to review and confirm a new diff. Undoing a batch restores its saved fields together. **Restore original** restores one saved field. **Undo rejection** returns a dismissed proposal to review without writing the bibliography.

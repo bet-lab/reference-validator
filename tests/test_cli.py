@@ -91,6 +91,17 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 4)
         self.assertTrue(json.loads(stdout)["incomplete"])
 
+    def test_unreadable_citation_file_is_explained_on_stderr(self):
+        """Name the citation error on stderr whenever it changes the exit status."""
+        artifact = self.directory / "paper.aux"
+        artifact.write_text("\\citation{unfinished\n")
+        for options, expected in ((("--no-progress",), 1), (("--strict", "--json"), 4)):
+            with self.subTest(options=options):
+                code, stdout, stderr = self.run_cli("--offline", "--citations", artifact, *options)
+                self.assertEqual(code, expected)
+                self.assertIn("Error: Citation check incomplete: Malformed", stderr)
+                self.assertNotIn("Error:", stdout)
+
     def test_strict_flags_a_missing_field_with_conflicting_candidates(self):
         """Treat a proposal that requires a choice as actionable in strict mode."""
         alternatives = [{"title": "Second result"}]

@@ -24,7 +24,12 @@ def _parser() -> argparse.ArgumentParser:
     """Define the legacy CLI and the opt-in manuscript checks."""
     parser = argparse.ArgumentParser(description="Validate and enrich BibTeX entries.")
     parser.add_argument("bib_file", type=Path, help="Input BibTeX file")
-    parser.add_argument("-o", "--output", type=Path, help="Destination bibliography")
+    parser.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        help="Destination bibliography (requires --update or --gui)",
+    )
     parser.add_argument(
         "-r",
         "--report",
@@ -37,7 +42,7 @@ def _parser() -> argparse.ArgumentParser:
         "--delay",
         type=float,
         default=1.0,
-        help="Delay between API requests in seconds (default: 1.0)",
+        help="Minimum seconds between requests to the same provider (default: 1.0)",
     )
     parser.add_argument("--no-progress", action="store_true", help="Hide progress indicators")
     parser.add_argument("--gui", action="store_true", help="Launch the browser review interface")
@@ -98,7 +103,12 @@ def _check_destinations(
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    """Run validation and return a process status, keeping JSON stdout report-only."""
+    """Run validation and return the documented exit status.
+
+    The report goes to stdout or the report file, so JSON stdout stays report-only.
+    Progress and diagnostics go to stderr, including a refused update and an
+    unreadable or malformed citation file.
+    """
     parser = _parser()
     try:
         args = parser.parse_args(argv)
@@ -174,6 +184,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     if update_error is not None:
         print(f"Error: {update_error}", file=sys.stderr)
+    if citations is not None and citations.error:
+        print(f"Error: Citation check incomplete: {citations.error}", file=sys.stderr)
     if args.strict and data["incomplete"]:
         return _INCOMPLETE
     if update_error is not None or (citations and citations.error):

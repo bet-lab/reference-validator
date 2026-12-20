@@ -34,7 +34,7 @@ Draft recovery depends on browser storage and Web Locks. If either is unavailabl
 
 ## Verification
 
-From the repository root, run the offline regression suite in an existing project environment. It exercises provider responses with fixtures, source-text preservation, GUI edit handling, strict statuses, and citation artifacts. The manuscript test requires pdfLaTeX and Biber for end-to-end compilation and skips that check locally if either tool is unavailable. CI requires both and runs the suite with external networking disabled.
+From the repository root, run the offline regression suite in an existing project environment. It exercises provider responses with fixtures, source-text preservation, GUI edit handling, strict statuses, and citation artifacts. It also fails when the option table in the [usage guide](../source/usage.md) and the CLI parser disagree on an option name or default. The manuscript test requires pdfLaTeX and Biber for end-to-end compilation and skips that check locally if either tool is unavailable. CI requires both and runs the suite with external networking disabled.
 
 ```bash
 uv run --offline --no-sync python -m unittest discover -s tests
@@ -100,4 +100,9 @@ npm run build
 
 Commit the three deterministic build outputs, `reference_validator/review.html`, `reference_validator/review.js`, and `reference_validator/review.css`, alongside the sources. CI rebuilds and checks the tracked assets. The installed Python package serves the bundled files and requires no Node.js.
 
-Check changes at their normal entry points and update this topic when responsibilities, write paths, or verification steps change. The [docs workflow](../../.github/workflows/docs.yml) builds the Sphinx guide on pull requests and publishes it from `main`.
+Check changes at their normal entry points and update this topic when responsibilities, write paths, or verification steps change. When a change alters an option, an exit status, a local check, the proposal fields, or a GUI control, update the matching page in [`docs/source/`](../source/) in the same change. The [docs workflow](../../.github/workflows/docs.yml) builds the Sphinx guide on pull requests and publishes it from `main`. It treats warnings as errors, so an API member that autodoc cannot find fails the build. Build the guide locally the same way.
+
+```bash
+cd docs
+uv run --locked sphinx-build -W --keep-going -b html source build/html
+```

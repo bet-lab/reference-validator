@@ -66,6 +66,6 @@ Looks up DOIs alongside Crossref and can corroborate records held in repositorie
 | `failed` | The request or response could not be completed, for example because of a timeout or malformed response. |
 | `skipped` | The lookup was inapplicable or intentionally omitted, including in offline mode. |
 
-There is one in-flight request per provider per validation run. Requests to a provider observe the configured `--delay` interval, with a minimum of five seconds for arXiv. The validator retries transient failures up to three total attempts and respects supported `Retry-After` values. A retry delay beyond its waiting limit is reported as a failure.
+There is one in-flight request per provider per validation run. Requests to a provider observe the configured `--delay` interval, with a minimum of five seconds for arXiv. Each request times out after 10 seconds. The validator retries timeouts, connection errors, and HTTP 408, 429, 500, 502, 503, and 504 responses, up to three total attempts, and respects `Retry-After` values given in seconds or as a date. If a provider asks for a wait longer than 60 seconds, or longer than the `--delay` interval when that is longer, the lookup is reported as `failed`.
 
 The validator draws proposals from independently matched identifier records. Competing candidates or conflicting records can require review instead of an automatic change. See the [validation logic](logic.md).

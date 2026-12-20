@@ -349,7 +349,12 @@ class BibTeXValidator(ProviderMixin, SchemaMixin):
         accepted: Dict[str, Dict[str, str]],
         restored: Optional[Dict[str, List[str]]] = None,
     ) -> str:
-        """Return the same checked edits as save, without writing or accepting any."""
+        """Return the unified diff that ``apply_changes`` would write, without writing.
+
+        The diff compares the candidate with the destination, or with the input when
+        the destination does not exist yet. It runs the same authorization, snapshot,
+        and reparse checks as a save and raises an error when one of them fails.
+        """
         with self._lock:
             return self._source.preview(self._pending_changes(accepted, restored))
 
