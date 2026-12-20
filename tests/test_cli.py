@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from reference_validator.citations import check_citations
 from reference_validator.cli import main
 from reference_validator.matching import Decision, Evidence, Proposal
 from reference_validator.validator import BibTeXValidator, ValidationResult
@@ -90,6 +91,86 @@ class CliTests(unittest.TestCase):
         code, stdout, _ = self.run_cli("--offline", "--strict", "--json", "--citations", artifact)
         self.assertEqual(code, 4)
         self.assertTrue(json.loads(stdout)["incomplete"])
+
+    def test_unusable_citation_file_is_explained_on_stderr(self):
+        """Print the citation error once on stderr in every report form that sets the status."""
+        malformed = self.directory / "paper.aux"
+        malformed.write_text("\\citation{unfinished\n")
+        missing = self.directory / "missing.bcf"
+        report = self.directory / "bibtex_report.txt"
+        json_report = self.directory / "bibtex_report.json"
+        cases = (
+            (("--json",), 1),
+            (("--strict", "--json"), 4),
+            (("--json", "--report", json_report), 1),
+            ((), 1),
+            (("--report", report), 1),
+        )
+        for artifact in (malformed, missing):
+            error = check_citations(artifact, ["paper"]).error
+            self.assertTrue(error)
+            for options, expected in cases:
+                with self.subTest(artifact=artifact.name, options=options):
+                    code, stdout, stderr = self.run_cli(
+                        "--offline", "--no-progress", "--citations", artifact, *options
+                    )
+                    self.assertEqual(code, expected)
+                    errors = [line for line in stderr.splitlines() if line.startswith("Error:")]
+                    self.assertEqual(errors, [f"Error: Citation check incomplete: {error}"])
+                    delivered = options[-1].read_text() if "--report" in options else stdout
+                    if "--report" in options:
+                        self.assertEqual(stdout, "")
+                    if "--json" in options:
+                        self.assertEqual(json.loads(delivered)["citations"]["error"], error)
+                    else:
+                        self.assertIn(f"Citation check incomplete: {error}", delivered)
+
+    def test_citation_error_is_explained_when_the_report_write_fails(self):
+        """Keep every diagnostic when the report write fails after a refused update.
+
+        The destination bibliography and the externally edited report stay as they were.
+        """
+        artifact = self.directory / "paper.aux"
+        artifact.write_text("\\citation{unfinished\n")
+        expected = check_citations(artifact, ["paper"]).error
+        self.assertTrue(expected)
+        destination = self.directory / "updated.bib"
+        destination.write_bytes(b"% keep me\n")
+        report = self.directory / "bibtex_report.txt"
+        report.write_bytes(b"original report")
+        validate_all = BibTeXValidator.validate_all
+
+        def edit_then_validate(validator, **kwargs):
+            """Simulate a report edit while validation is in flight."""
+            report.write_bytes(b"external edit")
+            return validate_all(validator, **kwargs)
+
+        with patch.object(BibTeXValidator, "validate_all", edit_then_validate):
+            code, _, stderr = self.run_cli(
+                "--offline",
+                "--no-progress",
+                "--citations",
+                artifact,
+                "--report",
+                report,
+                "--update",
+                "--output",
+                destination,
+            )
+        self.assertEqual(code, 1)
+        errors = [line for line in stderr.splitlines() if line.startswith("Error:")]
+        self.assertEqual(
+            errors[:2],
+            [
+                "Error: Bibliography update refused because validation is incomplete.",
+                f"Error: Citation check incomplete: {expected}",
+            ],
+        )
+        self.assertEqual(len(errors), 3)
+        self.assertIn("changed since", errors[2])
+        self.assertEqual(report.read_bytes(), b"external edit")
+        self.assertEqual(destination.read_bytes(), b"% keep me\n")
+        self.assertEqual(self.source.read_bytes(), _BIB)
 
     def test_strict_flags_a_missing_field_with_conflicting_candidates(self):
         """Treat a proposal that requires a choice as actionable in strict mode."""

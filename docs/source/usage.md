@@ -52,23 +52,25 @@ bibtex-validator references.bib --offline --json --citations manuscript.bcf --re
 bibtex-validator references.bib --offline --gui --citations manuscript.bcf
 ```
 
-Compile the manuscript first. The citation check reads explicit citekeys in the supplied artifact in first-citation order, including members of Biber entry sets. It compares them with the single supplied bibliography. Biber `.bcf` files and biblatex `.aux` records also resolve comma-separated aliases in the bibliography's `ids` fields. The report preserves the keys recorded in the artifact. Classic BibTeX `.aux` records match bibliography entry keys. Cited keys from other bibliographies can appear undefined. The check records a wildcard such as `\nocite{*}` and checks any explicit keys. It reads only the supplied file, so keys recorded exclusively in included `.aux` files are outside its coverage.
+Compile the manuscript first. The citation check reads explicit citekeys in the supplied artifact in first-citation order, including members of Biber entry sets. It compares them with the single supplied bibliography. A cited key that matches an entry's citekey resolves to that entry. Biber `.bcf` files and biblatex `.aux` records resolve other keys through comma-separated aliases in the bibliography's `ids` fields. The report preserves the keys recorded in the artifact. Classic BibTeX `.aux` records match bibliography entry keys. If several entries list the same cited alias, the command-line check counts the citation as defined, while the GUI review reports the ambiguity and locks edits. Cited keys from other bibliographies can appear undefined. The check records a wildcard such as `\nocite{*}` and checks any explicit keys. It reads only the supplied file, so keys recorded exclusively in included `.aux` files are outside its coverage.
 
-In GUI mode, open the [submission check](gui.md#checking-a-manuscript) for manuscript and bibliography findings. An unreadable or malformed artifact locks GUI edits. Unused entries are reported in the scope of the supplied artifact and never removed automatically.
+The check reports an error when the file cannot be read, when a recognized `.aux` citation command is malformed, or when a `.bcf` file is XML the parser cannot read, declares a document type, or has a root element other than `controlfile`. It does not validate the rest of a `.bcf` file, and it skips `.aux` lines it does not recognize, so it cannot tell whether a file is complete, for example after an interrupted compile. Recompile the manuscript before checking.
 
-With `--json`, the report has `schema_version: 1` and includes a summary, source issues, entries in input order, provider evidence, proposals, applied fields, and a citation result if requested. It also includes `has_findings` and `incomplete`. Progress and diagnostics go to standard error. The report goes to standard output or, with `--report`, to the prefixed file. The second example writes `bibtex_validation.json`.
+In GUI mode, open the [submission check](gui.md#checking-a-manuscript) for manuscript and bibliography findings. It also lists bibliography entries that the supplied file does not cite. That list covers only the supplied file, and the review never removes entries. The command-line report has no unused-entry list. A citation file that cannot be read or parsed locks GUI edits.
+
+With `--json`, the report has `schema_version: 1` and includes the input `file`, a summary, source issues, entries in input order, provider evidence, proposals, applied fields, and a citation result if requested. The citation result lists the cited `keys`, the `undefined` keys, whether a `wildcard` was recorded, and any `error`. The report also includes `has_findings` and `incomplete`, which decide the strict exit codes. Progress and diagnostics, including citation file errors, go to standard error. The report goes to standard output or, with `--report`, to the prefixed file. The second example writes `bibtex_validation.json`.
 
 ### Exit Codes
 
 | Code | Meaning |
 | --- | --- |
 | 0 | Normal completion. In default mode, read-only findings and reported incomplete validation can still return 0. |
-| 1 | Operational error, such as an unreadable bibliography or a refused save. |
+| 1 | Operational error, such as an unreadable bibliography, a refused save, or, without `--strict`, a citation file that cannot be read or parsed. |
 | 2 | Invalid arguments or unsafe destination options. |
-| 3 | Strict mode found actionable issues, such as lint errors, conflicting metadata, or undefined citations. |
-| 4 | Strict mode encountered an incomplete check, such as a provider or worker failure, source issue, or unreadable citation artifact. Takes precedence over 3. |
+| 3 | Strict mode found actionable issues: a local error or warning, such as a missing required or recommended field; conflicting metadata or a proposal that needs an individual choice; a match that is unverified or needs review; or an undefined citation. |
+| 4 | Strict mode encountered an incomplete check, such as a provider or worker failure, source issue, or a citation file that cannot be read or parsed. Takes precedence over 3. |
 
-Skipped lookups in offline mode are intentional and do not make the check incomplete. `--strict` changes the exit status. Use it without `--update` when the command is intended only as a check.
+Skipped lookups in offline mode are intentional and do not make the check incomplete. Local findings still count, so `--offline --strict` returns 3 for an article without `volume` or `pages`. See [local checks](logic.md#local-checks) for the fields each entry type requires. `--strict` changes the exit status. Use it without `--update` when the command is intended only as a check.
 
 ## Python
 

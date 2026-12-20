@@ -85,7 +85,6 @@ ogp_description = (
 # 외부 프로젝트 문서와의 상호 참조 설정
 intersphinx_mapping = {
     "python": ("https://docs.python.org/3", None),
-    "requests": ("https://requests.readthedocs.io/en/stable/", None),
     "fastapi": ("https://fastapi.tiangolo.com/", None),
 }
 

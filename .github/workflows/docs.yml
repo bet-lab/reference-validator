@@ -37,6 +37,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # sphinx-last-updated-by-git warns, and -W fails, on a shallow clone.
+          fetch-depth: 0
 
       - name: Setup Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -53,7 +56,8 @@ jobs:
       - name: Build Sphinx documentation
         run: |
           cd docs
-          uv run --locked sphinx-build -b html source build/html
+          # Fail on warnings, such as an API member the autodoc page can no longer find.
+          uv run --locked sphinx-build -W --keep-going -b html source build/html
 
       - name: Upload artifact
         if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')

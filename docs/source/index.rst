@@ -21,7 +21,7 @@ BibTeX Validator
         :link: gui
         :link-type: doc
 
-        Compare local and candidate values and save individual field choices in your browser.
+        Review findings in your browser, queue eligible fills, check the BibTeX diff, and save.
 
     .. grid-item-card:: :octicon:`code;1em;sd-text-info` Python API
         :link: api

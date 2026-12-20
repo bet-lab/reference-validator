@@ -20,7 +20,7 @@ The [provider layer](../../reference_validator/providers.py) records found, abse
 
 The default CLI invocation reports without writing the bibliography. The report writer applies the historical `bibtex_` filename prefix before checking for collisions. JSON is versioned and keeps progress and diagnostics on standard error. Strict mode uses the report's findings and incomplete classifications.
 
-The browser's submission check combines citation findings with local errors, DOI status, and duplicate citekeys. Citation checks compare keys in one supplied file with the input bibliography. Included `.aux` files and other bibliographies are outside that scope. Alias ambiguity blocks edits and suppresses coverage results while preserving independently unresolved keys. A read or parse error blocks edits and yields no citation findings beyond the error. [Citation checks](../../reference_validator/citations.py)
+The browser's submission check combines citation findings with local errors, DOI status, and duplicate citekeys. Citation checks compare keys in one supplied file with the input bibliography. Included `.aux` files and other bibliographies are outside that scope. A cited key that matches an entry's citekey resolves to it; aliases in `ids` fields and ambiguity detection apply only to other keys. In the browser, alias ambiguity blocks edits and suppresses coverage results while preserving independently unresolved keys. The CLI check keeps no alias owners, so it counts an ambiguous alias as defined. A read or parse error blocks edits and yields no citation findings beyond the error. The AUX reader skips lines it does not recognize, so a truncated file can pass without an error. The BCF reader rejects only XML the parser cannot read, a document type declaration, and a root other than `controlfile`. [Citation checks](../../reference_validator/citations.py)
 
 The CLI's [live review](../../reference_validator/live.py) serves local diagnostics on loopback while metadata lookups run in the background. Interim results stay in source order and are read-only. Offline review skips all provider calls. The [review API](../../reference_validator/gui.py) exposes source locations for duplicates, provider outcomes, and validation progress. A retry reruns worker or provider failures and retains completed results.
 
@@ -30,11 +30,11 @@ CLI updates, GUI saves, and restores use the same writer. It checks input and de
 
 The draft store uses an opaque review identity derived from source and destination paths and contents and validation mode. With browser storage and Web Locks available, a lock serializes draft decisions and review edits across tabs on the same origin. A bounded history records opaque review identities and a sequence number for acknowledged edits. This lets tabs detect a stale review when its revision advances, even if the destination bytes are identical.
 
-Draft recovery depends on browser storage and Web Locks. If either is unavailable, the active tab can continue in memory. Resuming requires an explicit action and rechecks eligibility and proposal identity. File writes still require separate confirmation. [Draft store](../../frontend/src/drafts.ts)
+Reading a draft needs only browser storage, so a tab without Web Locks can still resume one into memory. Writing or clearing a draft needs both. If either is unavailable, the active tab continues in memory. A draft whose serialized form exceeds 262,144 UTF-16 code units is not saved. Resuming requires an explicit action and rechecks eligibility and proposal identity. File writes still require separate confirmation. [Draft store](../../frontend/src/drafts.ts)
 
 ## Verification
 
-From the repository root, run the offline regression suite in an existing project environment. It exercises provider responses with fixtures, source-text preservation, GUI edit handling, strict statuses, and citation artifacts. The manuscript test requires pdfLaTeX and Biber for end-to-end compilation and skips that check locally if either tool is unavailable. CI requires both and runs the suite with external networking disabled.
+From the repository root, run the offline regression suite in an existing project environment. It exercises provider responses with fixtures, source-text preservation, GUI edit handling, strict statuses, and citation artifacts. It also fails when the option table in the [usage guide](../source/usage.md) and the CLI parser disagree on an option name or default. The manuscript test requires pdfLaTeX and Biber for end-to-end compilation and skips that check locally if either tool is unavailable. CI requires both and runs the suite with external networking disabled.
 
 ```bash
 uv run --offline --no-sync python -m unittest discover -s tests
@@ -100,4 +100,9 @@ npm run build
 
 Commit the three deterministic build outputs, `reference_validator/review.html`, `reference_validator/review.js`, and `reference_validator/review.css`, alongside the sources. CI rebuilds and checks the tracked assets. The installed Python package serves the bundled files and requires no Node.js.
 
-Check changes at their normal entry points and update this topic when responsibilities, write paths, or verification steps change. The [docs workflow](../../.github/workflows/docs.yml) builds the Sphinx guide on pull requests and publishes it from `main`.
+Check changes at their normal entry points and update this topic when responsibilities, write paths, or verification steps change. When a change alters an option, an exit status, a local check, the proposal fields, or a GUI control, update the matching page in [`docs/source/`](../source/) in the same change. The [docs workflow](../../.github/workflows/docs.yml) builds the Sphinx guide on pull requests and publishes it from `main`. It treats warnings as errors, so an API member that autodoc cannot find fails the build. Build the guide locally the same way.
+
+```bash
+cd docs
+uv run --locked sphinx-build -W --keep-going -b html source build/html
+```
