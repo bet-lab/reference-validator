@@ -13,6 +13,7 @@ This script validates BibTeX entries by:
 import re
 import sys
 import os
+import math
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -23,10 +24,10 @@ import threading
 import pickle
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from collections import Counter
 
 try:
     import bibtexparser
-    from bibtexparser.bwriter import BibTexWriter
     from bibtexparser.bparser import BibTexParser
 
     HAS_BIBTEXPARSER = True
@@ -48,7 +49,7 @@ except ImportError:
     HAS_SCHOLARLY = False
 
 try:
-    from fastapi import FastAPI, Request, HTTPException
+    from fastapi import Depends, FastAPI, Request, HTTPException
     from fastapi.responses import HTMLResponse, JSONResponse
     import uvicorn
     import webbrowser
@@ -60,6 +61,29 @@ except ImportError:
     if TYPE_CHECKING:
         # For type checking only
         from fastapi import FastAPI
+
+
+_WRITES_DISABLED = "Bibliography writes are temporarily disabled pending citation-safe editing."
+
+
+def _paths_collide(first: Path, second: Path) -> bool:
+    if first.resolve() == second.resolve():
+        return True
+    try:
+        return first.samefile(second)
+    except FileNotFoundError:
+        return False
+
+
+def _report_path(report_file: str, bib_file: Path, output_file: Path) -> Path:
+    report = Path(report_file)
+    if not report.name:
+        raise ValueError("The report path must include a filename.")
+    if not report.name.startswith("bibtex_"):
+        report = report.with_name("bibtex_" + report.name)
+    if any(_paths_collide(report, path) for path in (bib_file, output_file)):
+        raise ValueError(f"The report path overlaps the input or output bibliography: {report}")
+    return report
 
 
 @dataclass
@@ -379,7 +403,7 @@ class BibTeXValidator:
             raise FileNotFoundError(f"BibTeX file not found: {self.bib_file}")
 
         with open(self.bib_file, "r", encoding="utf-8") as f:
-            parser = BibTexParser(common_strings=True)
+            parser = BibTexParser(common_strings=True, ignore_nonstandard_types=False)
             self.db = bibtexparser.load(f, parser=parser)
 
     def _compile_schemas(self):
@@ -2305,13 +2329,10 @@ class BibTeXValidator:
             f"Validating {total_entries} entries from {self.bib_file} with {max_workers} threads"
         )
 
-        # Pre-sort fields if updating file is enabled (or generally good practice)
-        if self.update_bib:
-            print("Pre-sorting fields according to preferred order...")
-            self.reorder_fields()
-            self.save_updated_bib(force=True)
         print("=" * 60)
 
+        results_by_index = {}
+        citekey_counts = Counter(entry["ID"] for entry in self.db.entries)
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             future_to_entry = {
                 executor.submit(
@@ -2324,40 +2345,16 @@ class BibTeXValidator:
                 idx, entry = future_to_entry[future]
                 try:
                     result = future.result()
-                    # Results might return out of order, but that's fine for the list
-                    # If strict order is needed, we can store by index and sort later
-                    # Here we just append
-
-                    # Thread-safe append (GIL handles atomic append for lists)
-                    self.results.append(result)
-
-                    # Update entry if requested - entry objects are distinct, so this is safe
-                    if self.update_bib and result.fields_updated:
-                        for field_name, value in result.fields_updated.items():
-                            # Find existing key with same name (case-insensitive) to overwrite
-                            existing_key = next(
-                                (
-                                    k
-                                    for k in entry.keys()
-                                    if k.lower() == field_name.lower()
-                                ),
-                                field_name,
-                            )
-                            entry[existing_key] = value
                 except Exception as e:
-                    print(f"\nError validating entry {idx}: {e}")
+                    message = f"[worker_failure] {type(e).__name__}: {e}"
+                    result = ValidationResult(
+                        entry_key=entry["ID"], entry_type=entry["ENTRYTYPE"], errors=[message]
+                    )
+                if citekey_counts[entry["ID"]] > 1:
+                    result.errors.append(f"[duplicate_citekey] Duplicate citekey: {entry['ID']}")
+                results_by_index[idx] = result
 
-        # Sort results by original index to keep report order consistent
-        # We need to map back from entry_key or just sort by entry index if we tracked it
-        # Actually, self.results is a list validation results.
-        # Ideally, we sort them to match the input order for the report.
-        # But ValidationResult doesn't have the original index.
-        # Let's trust that the report generation handles it or that order doesn't strictly matter.
-        # Users usually prefer input order.
-
-        # To fix order, valid assumption: entry_keys are unique.
-        key_order = {entry["ID"]: i for i, entry in enumerate(self.db.entries)}
-        self.results.sort(key=lambda x: key_order.get(x.entry_key, 0))
+        self.results = [results_by_index[index] for index in range(total_entries)]
 
         if show_progress:
             print(f"{'=' * 60}")
@@ -2453,6 +2450,11 @@ class BibTeXValidator:
                     f"  Missing Fields: {', '.join(result.fields_missing)}"
                 )
 
+            if result.errors:
+                report_lines.append("  Errors:")
+                for error in result.errors:
+                    report_lines.append(f"    - {error}")
+
             if result.warnings:
                 report_lines.append("  Warnings:")
                 for warning in result.warnings:
@@ -2464,18 +2466,10 @@ class BibTeXValidator:
 
         # Write to file if specified
         if output_file:
-            # Add 'bibtex_' prefix to filename if not already present
-            output_path = Path(output_file)
-            filename = output_path.name
-            if not filename.startswith("bibtex_"):
-                new_filename = "bibtex_" + filename
-                output_path = output_path.parent / new_filename
-            else:
-                output_path = Path(output_file)
-
+            output_path = _report_path(output_file, self.bib_file, self.output_file)
             with open(output_path, "w", encoding="utf-8") as f:
                 f.write(report_text)
-            print(f"Output written to {output_file}")
+            print(f"Output written to {output_path}")
 
         return report_text
 
@@ -2536,20 +2530,7 @@ class BibTeXValidator:
     def save_updated_bib(self, force=False):
         """Save updated BibTeX file"""
         if self.update_bib or force:
-            # Filter fields first
-            for i, entry in enumerate(self.db.entries):
-                self.db.entries[i] = self.filter_entry_fields(entry)
-
-            writer = BibTexWriter()
-            writer.indent = "\t"
-            writer.comma_first = False
-
-            # Ensure fields are sorted before saving
-            self.reorder_fields()
-
-            with open(self.output_file, "w", encoding="utf-8") as f:
-                bibtexparser.dump(self.db, f, writer=writer)
-            print(f"\nUpdated BibTeX file saved to: {self.output_file}")
+            raise RuntimeError(_WRITES_DISABLED)
 
 
 def create_gui_app(
@@ -2582,6 +2563,11 @@ def create_gui_app(
         )
 
     app = FastAPI(title="BibTeX Validator")
+
+    def block_bibliography_write():
+        raise HTTPException(status_code=409, detail=_WRITES_DISABLED)
+
+    write_dependencies = [Depends(block_bibliography_write)]
 
     # Store validator and results in app state
     app.state.validator = validator
@@ -3926,7 +3912,7 @@ def create_gui_app(
             )
         return {"entries": entries}
 
-    @app.post("/api/accept_all_global")
+    @app.post("/api/accept_all_global", dependencies=write_dependencies)
     async def accept_all_global():
         """Accept all updates for all entries"""
         validator = app.state.validator
@@ -4119,7 +4105,7 @@ def create_gui_app(
         return JSONResponse(comparison)
 
     # API: Restore field
-    @app.post("/api/restore")
+    @app.post("/api/restore", dependencies=write_dependencies)
     async def restore_field(request: Request):
         """Restore field to its original value"""
         try:
@@ -4300,7 +4286,7 @@ def create_gui_app(
         )
 
     # API: Save all changes
-    @app.post("/api/save")
+    @app.post("/api/save", dependencies=write_dependencies)
     async def save_changes(request: Request):
         """Save all accepted changes to BibTeX file"""
         try:
@@ -4482,12 +4468,7 @@ def create_gui_app(
                     detail=f"Permission denied: Cannot write to {validator.output_file}",
                 )
 
-            writer = BibTexWriter()
-            writer.indent = "\t"
-            writer.comma_first = False
-
-            with open(validator.output_file, "w", encoding="utf-8") as f:
-                bibtexparser.dump(validator.db, f, writer=writer)
+            validator.save_updated_bib(force=True)
 
             return JSONResponse(
                 {
@@ -4604,6 +4585,28 @@ Examples:
     )
 
     args = parser.parse_args()
+
+    if args.workers < 1:
+        parser.error("--workers must be at least 1")
+    if not math.isfinite(args.delay) or args.delay < 0:
+        parser.error("--delay must be finite and nonnegative")
+    if not 1 <= args.port <= 65535:
+        parser.error("--port must be between 1 and 65535")
+    if args.gui and args.update:
+        parser.error("--update cannot be combined with --gui")
+
+    bib_file = Path(args.bib_file)
+    output_file = Path(args.output) if args.output is not None else bib_file
+    try:
+        if args.report is not None:
+            _report_path(args.report, bib_file, output_file)
+        if output_file != bib_file and _paths_collide(output_file, bib_file):
+            parser.error("--output aliases the input bibliography")
+    except (OSError, RuntimeError, ValueError) as error:
+        parser.error(str(error))
+
+    if args.update:
+        parser.error(_WRITES_DISABLED)
 
     try:
         # Create validator
@@ -4726,25 +4729,11 @@ Examples:
                     except:
                         pass
 
-        # CLI mode (existing behavior)
-        # Generate report
-        # If report file is specified, add bibtex_ prefix if needed
-        report_file = args.report
-        if report_file:
-            report_path = Path(report_file)
-            if not report_path.name.startswith("bibtex_"):
-                report_path = report_path.parent / ("bibtex_" + report_path.name)
-                report_file = str(report_path)
-
-        report_text = validator.generate_report(output_file=report_file)
+        report_text = validator.generate_report(output_file=args.report)
 
         # Print report if not saved to file
         if not args.report:
             print("\n" + report_text)
-
-        # Save updated BibTeX if requested
-        if args.update:
-            validator.save_updated_bib()
 
         return 0
     except FileNotFoundError as e:
