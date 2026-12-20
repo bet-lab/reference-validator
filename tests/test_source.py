@@ -183,6 +183,29 @@ class SourceTests(unittest.TestCase):
         bib.apply({"paper": {"year": "2024"}})
         self.assertEqual(self.output.read_bytes(), data.replace(b"2025", b"2024"))
 
+    def test_percent_declarations_with_split_headers_block_writes(self):
+        for prefix in (b"% @article\n{", b"notes % @article \r\n  (", b"% @article\n\n\t{"):
+            with self.subTest(prefix=prefix):
+                close = b")" if prefix.endswith(b"(") else b"}"
+                data = prefix + b"hidden, title={H}" + close + b"\n" + TWO_CITATIONS
+                self.source.write_bytes(data)
+                self.output.write_bytes(b"existing")
+                bib = Bibliography(self.source, self.output)
+                self.assertIn("line 1", bib.issues[0])
+                with self.assertRaisesRegex(SourceError, "ambiguous comment"):
+                    bib.apply({})
+                self.assertEqual(self.output.read_bytes(), b"existing")
+                self.assertEqual(self.source.read_bytes(), data)
+
+    def test_percent_comments_do_not_capture_the_next_declaration(self):
+        data = b"% Contact user@example.org\n% See @article below\r\n  " + TWO_CITATIONS
+        self.source.write_bytes(data)
+        bib = Bibliography(self.source, self.output)
+        self.assertEqual(bib.issues, [])
+        self.assertEqual(bib.positions, [3, 4])
+        bib.apply({})
+        self.assertEqual(self.output.read_bytes(), data)
+
     def test_bad_edits_leave_db_and_disk_untouched(self):
         bib = Bibliography(self.source, self.source)
         initial = bib.db

@@ -43,10 +43,23 @@ IDENTITY = ("title", "author", "year")
 DOI_LINK = re.compile(r"^https?://(?:dx\.)?doi\.org/", re.IGNORECASE)
 ARXIV = r"\d{4}\.\d{4,5}(?:v\d+)?"
 ARXIV_DOI = re.compile(r"10\.48550/arxiv\.(" + ARXIV + r")", re.IGNORECASE)
+TEX_SPACE = re.compile(
+    r"~|\\(?:[ ,;:!]|(?:nobreakspace|thinspace|enspace|space|quad|qquad)(?![a-zA-Z]))"
+)
 ARXIV_REFERENCE = re.compile(
-    r"(?:arxiv(?:\s+preprint)?(?:\s*:\s*|\s+)|arxiv\.org/(?:abs|pdf)/)(" + ARXIV + r")\b",
+    r"(?:arxiv(?:\s+(?:preprint|e-?prints?))?(?:\s*[:,]\s*|\s+)|arxiv\.org/(?:abs|pdf)/)("
+    + ARXIV
+    + r")\b(?!\s*(?:[.-]?v(?:ersion)?\s*\d|\\)|\.\d)",
     re.IGNORECASE,
 )
+ARXIV_UNPARSED = re.compile(
+    r"arxiv\s*[:：]|arxiv\.org/(?:abs|pdf)/|\d{4}\s*[.]\s*\d|\d{5,}", re.IGNORECASE
+)
+
+
+def _identifier_text(value):
+    """Interpret familiar TeX spaces only while locating identifiers."""
+    return TEX_SPACE.sub(" ", value).replace("{", "").replace("}", "")
 
 
 def normalize_doi(value):
@@ -71,7 +84,7 @@ def identifiers(fields):
         if match:
             ids.add(match.group(1))
     for key in ("eprint", "note", "url", "journal", "journaltitle"):
-        text = fields.get(key, "").replace("{", "").replace("}", "")
+        text = _identifier_text(fields.get(key, ""))
         ids.update(match.lower() for match in ARXIV_REFERENCE.findall(text))
     eprint = fields.get("eprint", "").strip().lower()
     if re.fullmatch(ARXIV, eprint):
@@ -89,6 +102,12 @@ def identifier_issue(fields, groups):
         return "Invalid DOI format"
     if any(not p.isdigit() for p in pmids):
         return "Invalid PubMed identifier format"
+    for key in ("journal", "journaltitle", "note"):
+        text = _identifier_text(fields.get(key, ""))
+        # Check the remainder too. A recognizable ID must not conceal a second,
+        # unsupported identifier or a detached version suffix.
+        if "arxiv" in text.lower() and ARXIV_UNPARSED.search(ARXIV_REFERENCE.sub("", text)):
+            return f"Unrecognized arXiv identifier in {key}"
     if ids and (pmids or any(not ARXIV_DOI.fullmatch(d) for d in dois)):
         return "Preprint and publication identifiers require separate review"
     archives = {fields.get(key, "").lower() for key in ("archiveprefix", "eprinttype")} - {""}

@@ -265,8 +265,9 @@ def _parse(text: str):
                 issues.append(f"{position}: unparsed {bare} declaration (missing @)")
             continue
         if token[0] != "@":
-            # Even a leading % can hide a declaration from Biber but not BibTeX.
-            if _HEADER.search(token[0]):
+            # BibTeX may read an entry after %. Include a possible delimiter
+            # across whitespace without consuming the next independent entry.
+            if _HEADER.search(text, start, _skip_space(text, cursor) + 1):
                 issues.append(f"{position}: unparsed declaration after % (ambiguous comment)")
             continue
         header = _HEADER.match(text, start)

@@ -42,7 +42,7 @@ bibtex-validator references.bib --report validation_report.txt
 
 Updates apply after validation. Automatic updates fill eligible missing fields and leave populated fields for individual review. A separate destination is based on the input bibliography and can replace an existing copy, even if there are no eligible additions. If the input has no parsed entries, the validator refuses to replace a separate nonempty file.
 
-Validation refuses bibliography writes on duplicate keys, unparsed source, worker or provider failures, and stale file snapshots. Unparsed source includes likely entries missing their initial `@` and declarations after `%` on the same line. Classic BibTeX can read a percent-prefixed entry that Biber treats as a comment. Use distinct report and bibliography paths. Path checks use the effective report filename, including its prefix, and reject unsafe write targets such as symlinks and hard links.
+Validation refuses bibliography writes on duplicate keys, unparsed source, worker or provider failures, and stale file snapshots. Unparsed source includes likely entries missing their initial `@` and declarations starting after `%` on the same line, even when the opening brace or parenthesis appears on a later line. Classic BibTeX can read a percent-prefixed entry that Biber treats as a comment. Use distinct report and bibliography paths. Path checks use the effective report filename, including its prefix, and reject unsafe write targets such as symlinks and hard links.
 
 ## Manuscript Checks and JSON
 

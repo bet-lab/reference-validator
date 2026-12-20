@@ -95,6 +95,62 @@ class MatchingTests(unittest.TestCase):
                 self.assertIn(("eprint", requested), [(p.field, p.value) for p in result.proposals])
                 self.assert_blocked(assess(dict(local, eprint="2501.11111v2"), {}))
 
+    def test_arxiv_prefix_spacing_preserves_the_version_in_local_fields(self):
+        prefixes = (
+            "arXiv:~",
+            "arXiv~:~",
+            "arXiv preprint arXiv:~",
+            "arXiv e-prints, ",
+            r"{arXiv}:\,",
+            r"arXiv:\ ",
+            r"arXiv:\quad ",
+            r"arXiv:\nobreakspace{}",
+        )
+        requested = "2501.11111v1"
+        other = dict(IDENTITY, eprint="2501.22222", eprinttype="arxiv")
+        for field, prefix in product(("journal", "journaltitle", "note"), prefixes):
+            with self.subTest(field=field, prefix=prefix):
+                local = dict(IDENTITY, **{field: prefix + requested})
+                self.assertEqual(identifiers(local)[1], {requested})
+                self.assert_blocked(
+                    assess(
+                        local,
+                        {
+                            "semantic_scholar": record(other, "title", local["title"]),
+                            "arxiv": record(other, "arxiv", other["eprint"]),
+                        },
+                    )
+                )
+                correct = dict(other, eprint=requested)
+                self.assertEqual(
+                    assess(local, {"arxiv": record(correct, "arxiv", requested)}).status,
+                    "confirmed",
+                )
+
+    def test_uncertain_arxiv_text_prevents_search_based_assignment(self):
+        forms = (
+            r"arXiv:\unknown{2501.11111v1}",
+            "arXiv preprint (2501.11111v1)",
+            "arXiv:hep-th/9900001",
+            "arXiv:2501.11111~v1",
+            "arXiv:2501.11111v?",
+            "arXiv:2501.22222 and arXiv:~2501.11111v?",
+        )
+        other = dict(IDENTITY, eprint="2501.22222", eprinttype="arxiv")
+        for field, form in product(("journal", "journaltitle", "note"), forms):
+            with self.subTest(field=field, form=form):
+                local = dict(IDENTITY, **{field: form})
+                result = assess(
+                    local,
+                    {
+                        "semantic_scholar": record(other, "title", local["title"]),
+                        "arxiv": record(other, "arxiv", other["eprint"]),
+                    },
+                )
+                self.assertEqual(result.status, "review")
+                self.assertIn("arXiv", result.reason)
+                self.assertFalse(result.proposals)
+
     def test_publication_symbols_are_escaped_once_without_changing_evidence(self):
         """Every mixture of raw and escaped symbols converges to one proposal."""
         symbols = "&%#$_"
