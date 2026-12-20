@@ -33,9 +33,11 @@ Local checks need no provider, so they also run with `--offline`. Each entry typ
 | `unpublished` | `author`, `title`, `note`, `year` | |
 | `misc`, `online` | `year` | |
 
-Entry types are matched without regard to case. Other types, such as `@dataset`, have no field rules. Before checking, the validator reads biblatex `journaltitle` as `journal`, `location` as `address`, and the first four-digit year in `date` as `year`. A biblatex article with `journaltitle` and `date = {2020-01-02}` therefore passes the `journal` and `year` checks. An `inproceedings` or `proceedings` entry without `booktitle` also receives a warning when its `note` or `howpublished` contains "presented at" or "submitted to".
+Entry types are matched without regard to case. Other types, such as `@dataset`, have no field rules. When an entry has no `journal`, `address`, or `year` field, the validator reads biblatex `journaltitle`, `location`, or the first four-digit year in `date` in its place. A biblatex article with `journaltitle` and `date = {2020-01-02}` therefore passes the `journal` and `year` checks, but a blank `journal = {}` still counts as missing. An `inproceedings` or `proceedings` entry with no `booktitle` field also receives a warning when its `note` or `howpublished` mentions a venue: "conference", "workshop", "symposium", "proceedings", "presented at", or "submitted to".
 
 The JSON report gives each finding a code: `missing_required`, `missing_required_any` for an author-or-editor pair, `missing_recommended`, or `venue_unstructured`. In strict mode, errors and warnings both return [exit code 3](usage.md#exit-codes).
+
+Identifier checks also need no provider. An invalid DOI or PubMed ID, conflicting identifiers, an unrecognized arXiv identifier, both preprint and publication identifiers, or a `crossref` or `xdata` field marks the entry for review, even with `--offline`. The report shows this as the entry's `decision`, with status `review` and the reason, rather than as a lint code. Strict mode also returns 3 for it.
 
 ### Lookup and matching
 
@@ -55,7 +57,7 @@ A proposal records the field, original value, candidate value, provider, and mat
 
 Automatic edits fill missing fields with a single candidate value. Conflicting candidate values and eligible changes to populated fields require an individual choice.
 
-Provider evidence retains the original spelling. In publication text proposals, the validator escapes `&`, `%`, `#`, `$`, and `_` once for LaTeX. For example, both `Energy & Buildings` and `Energy \& Buildings` yield `Energy \& Buildings`. This conversion leaves local text, DOIs, URLs, and eprint fields alone.
+Provider evidence keeps each provider's text, except that DOIs are normalized, page ranges use `--`, and surrounding whitespace is removed. In publication text proposals, the validator escapes `&`, `%`, `#`, `$`, and `_` once for LaTeX. For example, both `Energy & Buildings` and `Energy \& Buildings` yield `Energy \& Buildings`. This conversion leaves local text, DOIs, URLs, and eprint fields alone.
 
 The validator skips a publication field if any confirmed source supplies ambiguous text for it. This includes TeX commands, braces, angle brackets, HTML entities, carets, tildes, ASCII control characters, and multiple unescaped dollar signs that could delimit math. Check the evidence and enter such values by hand.
 

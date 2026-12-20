@@ -172,6 +172,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     except (OSError, RuntimeError, ValueError) as error:
                         update_error = str(error)
                     data = report_data(validator, citations)
+        # Explain known failures before report delivery, which can fail on its own.
+        if update_error is not None:
+            print(f"Error: {update_error}", file=sys.stderr)
+        if citations is not None and citations.error:
+            print(f"Error: Citation check incomplete: {citations.error}", file=sys.stderr)
         report_text = render_report(data, json_format=args.json)
         if write_report is None:
             sys.stdout.write(report_text)
@@ -182,10 +187,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"Error: {error}", file=sys.stderr)
         return _ERROR
 
-    if update_error is not None:
-        print(f"Error: {update_error}", file=sys.stderr)
-    if citations is not None and citations.error:
-        print(f"Error: Citation check incomplete: {citations.error}", file=sys.stderr)
     if args.strict and data["incomplete"]:
         return _INCOMPLETE
     if update_error is not None or (citations and citations.error):

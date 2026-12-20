@@ -23,15 +23,15 @@ Select a reference to inspect its local diagnostics, match rationale, field prop
 | **All** | Every entry matching the search. |
 | **Needs attention** | Entries that need review, including local errors, failed checks, and pending proposals. |
 | **Errors** | Entries with local errors or failed checks. |
-| **Conflicts** | Entries with conflicts or minor metadata differences. |
-| **Fills** | Entries with proposed values for missing fields. |
+| **Conflicts** | Entries whose populated fields differ from provider metadata, including minor differences. |
+| **Fills** | Entries with proposed values for missing fields, including fields where providers disagree and you choose a value individually. |
 | **Verified** | Confirmed matches with no outstanding findings that need attention. |
 | **Queued** | Entries with unsaved fills. |
 | **Deferred** | Entries marked for later review. |
 
 Use **Errors** to find duplicate citekeys. Select a duplicate to compare the declarations' titles, authors, years, and DOIs with their input line numbers. Correct duplicate keys in the bibliography and restart the review before saving changes.
 
-Some findings have no selectable correction. Inspect the rationale and provider outcomes to see why a change is unavailable. If a worker or provider check fails, use **View errors** to see affected entries and **Retry failed** to check them again. Completed entries keep their results and order. Saves and proposal decisions remain locked until validation completes without failures.
+Some findings have no selectable correction. Inspect the rationale and provider outcomes to see why a change is unavailable. If a worker or provider check fails, use **View errors** to see affected entries and **Retry failed** to check them again. Completed entries keep their results and order. Retry is available only in an online review with no other blocking issue, such as duplicate citekeys. Otherwise correct the cause and restart the review. Saves and proposal decisions remain locked until validation completes without failures.
 
 ## Saving Changes
 
@@ -54,7 +54,7 @@ The check reads one citation file against one bibliography. Check whether a miss
 
 ## Resuming a Draft
 
-Choose **Review later** to mark a reference and find it again under **Deferred**. Drafts can save queued fills, rejections, and deferrals when the browser provides local storage and Web Locks. If draft saving is unavailable, keep the tab open to retain your current choices. To resume a saved draft, reopen the review in the same browser profile and at the same local address and port. The input and destination paths and contents, and the online or offline mode, must match. Wait for validation and choose **Resume**. Only choices that still match the current review are restored.
+Choose **Review later** to mark a reference and find it again under **Deferred**. Drafts can save queued fills, rejections, and deferrals when the browser provides local storage and Web Locks. If draft saving is unavailable, keep the tab open to retain your current choices. Saving is also unavailable when the draft for a review exceeds 262,144 characters, which only a very large review reaches. To resume a saved draft, reopen the review in the same browser profile and at the same local address and port. The input and destination paths and contents, and the online or offline mode, must match. Wait for validation and choose **Resume**. Only choices that still match the current review are restored.
 
 Resuming a draft restores review decisions. A separate save confirmation is required to write the bibliography. If **Discard** cannot clear the saved draft, the copy remains in the browser and the current tab continues without resuming it. Drafts expire after 30 days, and the browser keeps up to eight recent drafts per address and port. Select the output filename in the header to open **File and draft settings**, then choose **Clear saved draft** to remove the browser copy for this review. Your current choices and bibliography stay unchanged.
 

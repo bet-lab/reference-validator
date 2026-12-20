@@ -91,16 +91,44 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 4)
         self.assertTrue(json.loads(stdout)["incomplete"])
 
-    def test_unreadable_citation_file_is_explained_on_stderr(self):
-        """Name the citation error on stderr whenever it changes the exit status."""
+    def test_unusable_citation_file_is_explained_on_stderr(self):
+        """Print the reported citation error once on stderr whenever it sets the exit status."""
+        malformed = self.directory / "paper.aux"
+        malformed.write_text("\\citation{unfinished\n")
+        missing = self.directory / "missing.bcf"
+        for artifact in (malformed, missing):
+            for options, expected in ((("--json",), 1), (("--strict", "--json"), 4)):
+                with self.subTest(artifact=artifact.name, options=options):
+                    code, stdout, stderr = self.run_cli(
+                        "--offline", "--no-progress", "--citations", artifact, *options
+                    )
+                    error = json.loads(stdout)["citations"]["error"]
+                    self.assertEqual(code, expected)
+                    self.assertTrue(error)
+                    errors = [line for line in stderr.splitlines() if line.startswith("Error:")]
+                    self.assertEqual(errors, [f"Error: Citation check incomplete: {error}"])
+
+    def test_citation_error_is_explained_when_the_report_write_fails(self):
+        """Keep the citation diagnostic when the report file cannot be replaced."""
         artifact = self.directory / "paper.aux"
         artifact.write_text("\\citation{unfinished\n")
-        for options, expected in ((("--no-progress",), 1), (("--strict", "--json"), 4)):
-            with self.subTest(options=options):
-                code, stdout, stderr = self.run_cli("--offline", "--citations", artifact, *options)
-                self.assertEqual(code, expected)
-                self.assertIn("Error: Citation check incomplete: Malformed", stderr)
-                self.assertNotIn("Error:", stdout)
+        report = self.directory / "bibtex_report.txt"
+        report.write_bytes(b"original report")
+        validate_all = BibTeXValidator.validate_all
+
+        def edit_then_validate(validator, **kwargs):
+            """Simulate a report edit while validation is in flight."""
+            report.write_bytes(b"external edit")
+            return validate_all(validator, **kwargs)
+
+        with patch.object(BibTeXValidator, "validate_all", edit_then_validate):
+            code, _, stderr = self.run_cli(
+                "--offline", "--no-progress", "--citations", artifact, "--report", report
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("Error: Citation check incomplete: Malformed", stderr)
+        self.assertIn("changed since", stderr)
+        self.assertEqual(report.read_bytes(), b"external edit")
 
     def test_strict_flags_a_missing_field_with_conflicting_candidates(self):
         """Treat a proposal that requires a choice as actionable in strict mode."""
