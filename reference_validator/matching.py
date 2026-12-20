@@ -46,20 +46,24 @@ ARXIV_DOI = re.compile(r"10\.48550/arxiv\.(" + ARXIV + r")", re.IGNORECASE)
 TEX_SPACE = re.compile(
     r"~|\\(?:[ ,;:!]|(?:nobreakspace|thinspace|enspace|space|quad|qquad)(?![a-zA-Z]))"
 )
+ARXIV_LABEL = r"\barxiv(?:\s+(?:preprint|e-?prints?))?"
+ARXIV_PATH = r"\barxiv\.org/(?:abs|pdf)/"
+ARXIV_FIELDS = ("eprint", "note", "url", "journal", "journaltitle")
 ARXIV_REFERENCE = re.compile(
-    r"(?:arxiv(?:\s+(?:preprint|e-?prints?))?(?:\s*[:,]\s*|\s+)|arxiv\.org/(?:abs|pdf)/)("
-    + ARXIV
-    + r")\b(?!\s*(?:[.-]?v(?:ersion)?\s*\d|\\)|\.\d)",
+    rf"(?:{ARXIV_LABEL}(?:\s*[:,]\s*|\s+)|{ARXIV_PATH})"
+    rf"({ARXIV})(?=(?:\.pdf)?(?:$|[?#\s,;:)\]]|\.(?:$|\s)))"
+    r"(?!\s*(?:[.-]?v(?:ersion)?\s*\d|\\))",
     re.IGNORECASE,
 )
 ARXIV_UNPARSED = re.compile(
-    r"arxiv\s*[:：]|arxiv\.org/(?:abs|pdf)/|\d{4}\s*[.]\s*\d|\d{5,}", re.IGNORECASE
+    rf"{ARXIV_PATH}|{ARXIV_LABEL}(?:\s*[:：]|[,\s(\[]*(?:\d{{4}}[.\d]|\\))",
+    re.IGNORECASE,
 )
 
 
 def _identifier_text(value):
     """Interpret familiar TeX spaces only while locating identifiers."""
-    return TEX_SPACE.sub(" ", value).replace("{", "").replace("}", "")
+    return TEX_SPACE.sub(" ", value).replace("{", "").replace("}", "").replace(r"\#", "#")
 
 
 def normalize_doi(value):
@@ -83,10 +87,10 @@ def identifiers(fields):
         match = ARXIV_DOI.fullmatch(doi)
         if match:
             ids.add(match.group(1))
-    for key in ("eprint", "note", "url", "journal", "journaltitle"):
+    for key in ARXIV_FIELDS:
         text = _identifier_text(fields.get(key, ""))
         ids.update(match.lower() for match in ARXIV_REFERENCE.findall(text))
-    eprint = fields.get("eprint", "").strip().lower()
+    eprint = _identifier_text(fields.get("eprint", "")).strip().lower()
     if re.fullmatch(ARXIV, eprint):
         ids.add(eprint)
     pmids = {fields.get(key, "").strip() for key in ("pmid", "pubmed")} - {""}
@@ -102,18 +106,23 @@ def identifier_issue(fields, groups):
         return "Invalid DOI format"
     if any(not p.isdigit() for p in pmids):
         return "Invalid PubMed identifier format"
-    for key in ("journal", "journaltitle", "note"):
+    for key in ARXIV_FIELDS:
         text = _identifier_text(fields.get(key, ""))
-        # Check the remainder too. A recognizable ID must not conceal a second,
-        # unsupported identifier or a detached version suffix.
-        if "arxiv" in text.lower() and ARXIV_UNPARSED.search(ARXIV_REFERENCE.sub("", text)):
+        # Only unmatched arXiv markers matter. Numbers elsewhere may be grant IDs.
+        if ARXIV_UNPARSED.search(ARXIV_REFERENCE.sub(" ", text)):
             return f"Unrecognized arXiv identifier in {key}"
     if ids and (pmids or any(not ARXIV_DOI.fullmatch(d) for d in dois)):
         return "Preprint and publication identifiers require separate review"
     archives = {fields.get(key, "").lower() for key in ("archiveprefix", "eprinttype")} - {""}
     if ids and archives - {"arxiv"}:
         return "Conflicting eprint archives"
-    if fields.get("eprint") and "arxiv" in archives and not ids:
+    eprint = _identifier_text(fields.get("eprint", "")).strip()
+    if (
+        eprint
+        and ("arxiv" in archives or re.match(r"\d{4}\.", eprint))
+        and not re.fullmatch(ARXIV, eprint, re.IGNORECASE)
+        and not ARXIV_REFERENCE.search(eprint)
+    ):
         return "Unrecognized arXiv identifier"
     return ""
 

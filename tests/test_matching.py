@@ -151,6 +151,52 @@ class MatchingTests(unittest.TestCase):
                 self.assertIn("arXiv", result.reason)
                 self.assertFalse(result.proposals)
 
+    def test_arxiv_reference_ends_before_fragments_and_unrelated_numbers(self):
+        requested = "2501.11111v1"
+        correct = dict(IDENTITY, eprint=requested, eprinttype="arxiv")
+        wrong = dict(correct, eprint="2501.22222v2")
+        for field, text in [
+            ("url", r"https://arxiv.org/abs/2501.11111v1\#section"),
+            ("url", "https://arxiv.org/abs/2501.11111v1#section"),
+            ("url", r"https://arxiv.org/pdf/2501.11111v1.pdf\#page=2"),
+            ("eprint", "{2501.11111v1}"),
+            ("note", "arXiv:2501.11111v1, grant 123456"),
+            ("note", "arXiv:2501.11111v1, grant 2025.12345"),
+        ]:
+            with self.subTest(field=field, text=text):
+                local = dict(IDENTITY, **{field: text})
+                self.assertEqual(identifiers(local)[1], {requested})
+                match = assess(local, {"arxiv": record(correct, "arxiv", requested)})
+                self.assertEqual(match.status, "confirmed")
+                self.assert_blocked(
+                    assess(
+                        local,
+                        {
+                            "semantic_scholar": record(wrong, "title", local["title"]),
+                            "arxiv": record(wrong, "arxiv", wrong["eprint"]),
+                        },
+                    )
+                )
+
+    def test_explicit_malformed_arxiv_links_and_eprints_prevent_discovery(self):
+        for field, text in [
+            ("url", "https://arxiv.org/abs/2501.11111v?"),
+            ("url", r"https://arxiv.org/pdf/2501.11111\unknown.pdf"),
+            ("url", "https://arxiv.org/abs/2501.11111v1/other"),
+            ("eprint", r"arXiv:\unknown{2501.11111v1}"),
+            ("eprint", "2501.11111 v1"),
+        ]:
+            with self.subTest(field=field, text=text):
+                local = dict(IDENTITY, **{field: text})
+                decision = assess(local, {})
+                self.assertEqual(decision.status, "review")
+                self.assertIn("arXiv", decision.reason)
+
+    def test_unrelated_url_and_grant_numbers_do_not_look_like_arxiv_ids(self):
+        fields = dict(LOCAL, url="https://example.org/abs/2501.11111", note="Grant 123456")
+        self.assertFalse(identifiers(fields)[1])
+        self.assertEqual(assess(fields, {"crossref": record()}).status, "confirmed")
+
     def test_publication_symbols_are_escaped_once_without_changing_evidence(self):
         """Every mixture of raw and escaped symbols converges to one proposal."""
         symbols = "&%#$_"
