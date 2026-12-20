@@ -48,6 +48,15 @@ export function search(entries: Entry[], query: string) {
   });
 }
 
+/** Limit the library to a single page at a time. */
+export const pageSize = 80;
+
+/** Keep the page requested by the user until navigation or the last row on that page disappears. */
+export function pageStart(requested: number, count: number) {
+  const index = Math.max(0, Math.min(requested, count - 1));
+  return Math.floor(index / pageSize) * pageSize;
+}
+
 /** Find the next unresolved item, wrapping once without leaving the active results. */
 export function nextAttention(entries: Entry[], current: number) {
   for (let step = 1; step < entries.length; step++) {

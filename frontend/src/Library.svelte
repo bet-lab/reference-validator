@@ -4,11 +4,13 @@
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import Search from "@lucide/svelte/icons/search";
   import type { Entry } from "./api.ts";
-  import { badge } from "./review.ts";
+  import { badge, pageSize, pageStart } from "./review.ts";
 
-  let { results, position, query, queuedKeys, move, search, clear, searchBox = $bindable() }: {
+  let { results, position, scrollRequest, select, query, queuedKeys, move, search, clear, searchBox = $bindable() }: {
     results: Entry[];
     position: number;
+    scrollRequest: { index: number };
+    select: (position: number) => void;
     query: string;
     queuedKeys: Set<string>;
     move: (position: number) => void;
@@ -17,23 +19,21 @@
     searchBox: HTMLInputElement | undefined;
   } = $props();
 
-  const pageSize = 80;
-  const start = $derived(Math.floor(position / pageSize) * pageSize);
-  // A refresh replaces every row object. Follow only changes to the selected row or its position.
-  const selectedKey = $derived(results[position]?.key);
-  const selectedLine = $derived(results[position]?.line);
+  const start = $derived(pageStart(scrollRequest.index, results.length));
   let list: HTMLElement;
   $effect(() => {
-    if (selectedKey === undefined || selectedLine === undefined) return;
-    const index = position - start;
-    const reveal = () => list.children[index]?.scrollIntoView({ block: "nearest" });
+    // Passive refreshes can change an entry's position. Only explicit requests move the list.
+    scrollRequest;
+    const reveal = () => list.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
     if (list.clientHeight) return reveal();
 
     // Mobile navigation hides the list before layout. Follow that selection once on return.
     const observer = new ResizeObserver(() => {
       if (!list.clientHeight) return;
       observer.disconnect();
-      reveal();
+      // While hidden, earlier matches may have pushed the selected row across a page boundary.
+      if (pageStart(position, results.length) !== start) select(position);
+      else reveal();
     });
     observer.observe(list);
     return () => observer.disconnect();

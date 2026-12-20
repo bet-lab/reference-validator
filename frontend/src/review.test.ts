@@ -12,6 +12,7 @@ import {
   filters,
   mergeRows,
   nextAttention,
+  pageStart,
   search,
 } from "./review.ts";
 
@@ -166,4 +167,12 @@ test("preview details can advance during validation, but the final review cannot
   const final = detailRequest("paper", "final", false);
   assert.ok(final);
   assert.equal(final.accepts("preview-2"), false);
+});
+
+test("new matches preserve the requested page until explicit navigation or the page disappears", () => {
+  assert.equal(pageStart(79, 80), 0);
+  assert.equal(pageStart(79, 81), 0);
+  assert.equal(pageStart(80, 81), 80);
+  assert.equal(pageStart(81, 80), 0);
+  assert.equal(pageStart(80, 0), 0);
 });

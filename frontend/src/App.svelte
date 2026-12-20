@@ -24,6 +24,7 @@
   let activeKey = $state<string>();
   // The source line also distinguishes read-only rows with duplicate citekeys.
   let activeLine = $state<number | null>();
+  let scrollRequest = $state.raw({ index: 0 });
   let showingDetail = $state(false);
   let queue = $state.raw<Fill[]>([]);
   const selected = new SvelteMap<string, Proposal>();
@@ -120,13 +121,10 @@
     try {
       const result = await submit(command, review.revision, page.signal);
       const index = position;
+      const key = currentKey;
       review = { ...review, entries: mergeRows(all, result.changed), revision: result.revision };
       if ("changes" in command) queue = [];
-      if (!results.some((entry) => entry.key === activeKey)) {
-        const replacement = results[Math.min(index, results.length - 1)];
-        activeKey = replacement?.key;
-        activeLine = replacement?.line;
-      }
+      if (key !== currentKey) select(Math.min(index, results.length - 1));
       notice = message;
     } catch (error) {
       editError = String(error);
@@ -135,12 +133,17 @@
     }
   }
 
+  /** Reveal an explicit selection, even when a new search retains the same first result. */
+  function select(index: number) {
+    activeKey = results[index]?.key;
+    activeLine = results[index]?.line;
+    scrollRequest = { index };
+  }
+
   /** Clicking or navigating explicitly opens detail on narrow screens. */
   function move(index: number) {
-    const target = results[index];
-    if (!target) return;
-    activeKey = target.key;
-    activeLine = target.line;
+    if (!results[index]) return;
+    select(index);
     showingDetail = true;
   }
 
@@ -149,8 +152,7 @@
     query = value;
     filter = category;
     showingDetail = false;
-    activeKey = results[0]?.key;
-    activeLine = results[0]?.line;
+    select(0);
   }
 
   /** Only stage pending automatic fields. Do not submit, even for a single fill. */
@@ -163,7 +165,10 @@
   /** Discard just one browser-local choice without touching the file. */
   function undo(fill: Fill) {
     if (busy) return;
+    const index = position;
+    const key = currentKey;
     queue = queue.filter((item) => item.entry_key !== fill.entry_key || item.field !== fill.field);
+    if (key !== currentKey) select(Math.min(index, results.length - 1));
   }
 
   /** Stop accidental navigation when changes have not been acknowledged by the server. */
@@ -280,7 +285,7 @@
       {/if}
     </nav>
     <div class="panes">
-      <Library {results} {position} {query} {queuedKeys} {move} bind:searchBox
+      <Library {results} {position} {scrollRequest} {select} {query} {queuedKeys} {move} bind:searchBox
         search={(value) => reset(value, filter)} clear={() => reset("", "All")} />
       <main aria-label="Selected reference">
         {#if current}
