@@ -1,85 +1,33 @@
 # Internal Logic
 
-Detailed explanation of how **BibTeX Validator** processes, validates, and enriches your bibliography.
-
 ## Validation Pipeline
 
-The core validation logic follows a multi-stage pipeline designed for accuracy and performance.
-
-### Process Flow
-
 ```{mermaid}
-flowchart LR
-    Start([Input BibTeX]) --> Parser{Parse}
-    Parser --> |Entries| Validator[Validation Engine]
-
-    subgraph Parallel[Parallel Processing]
-        direction TB
-        Validator --> Check{Check IDs}
-        Check --> |Has DOI| Crossref[Fetch Crossref]
-        Check --> |Has arXiv| Arxiv[Fetch arXiv]
-        Check --> |Missing| Scholar[Search Backup\nScholar/DBLP]
-
-        Crossref --> Normalize[Normalize Data]
-        Arxiv --> Normalize
-        Scholar --> Normalize
-    end
-
-    Normalize --> Compare{Comparison}
-    Compare --> |Match| StatusOk[Identical]
-    Compare --> |Mismatch| StatusDiff[Conflict]
-    Compare --> |New Data| StatusNew[Review]
-
-    StatusOk --> Result([Final Result])
-    StatusDiff --> Result
-    StatusNew --> Result
-
-    classDef distinct fill:#f9f,stroke:#333,stroke-width:2px;
-    class Start,Result distinct;
+flowchart TD
+    A[Read BibTeX source and locate entries] --> B[Lint each entry and extract identifiers]
+    B --> C[Collect provider evidence or skip lookups]
+    C --> D[Check publication identity and version]
+    D --> E[Report results in source order]
+    E --> F[Apply eligible updates or explicit GUI selections]
+    F --> G[Reparse patched text and replace the destination atomically]
 ```
 
-### 1. Parsing & Identification
+### Parsing and linting
 
-The validator first parses the `.bib` file using `bibtexparser`. It then identifies the best strategy for each entry:
+The validator reads UTF-8 source and checks source boundaries against the parsed entries. It reports duplicate citekeys, duplicate fields, and unparsed declarations. Linting uses a normalized copy of the fields. Entry checks can run in parallel, but results stay in source order and include entries whose checks raised an exception.
 
-- **DOI-based**: Preferred method. Queries Crossref directly.
-- **arXiv-based**: Used for preprints. Queries arXiv API.
-- **Search-based**: Fallback. Uses Title/Author to search Google Scholar or DBLP.
+### Lookup and matching
 
-### 2. Parallel Execution
+The validator records whether each provider found a record, found no record, failed, or was skipped. A record with a matching DOI, arXiv ID, or PMID establishes that the identifier resolved. To confirm the cited work, the validator also requires agreement on normalized title, author list, and year.
 
-To ensure high performance even with large bibliographies, the validator processes entries in parallel.
+Where discovery is needed, search results can suggest an identifier for a separate lookup. Multiple plausible identifiers, insufficient evidence, disagreements, and incompatible publication versions require review. A preprint's link to its published article is evidence of a relationship between two records. The validator does not use it to replace the cited version.
 
-- **Concurrency**: Uses `ThreadPoolExecutor` to handle multiple network requests simultaneously.
-- **Rate Limiting**: Implements smart delays to respect API rate limits (e.g., Crossref, arXiv).
+### Field proposals
 
-### 3. Smart Comparison
+A proposal records the field, original value, candidate value, provider, and match rationale. The validator limits proposals to fields supported by the confirmed evidence. Automatic edits fill missing fields with a single candidate value. Conflicting candidate values and eligible changes to populated fields require an individual choice. Populated DOI and arXiv identifiers, title, author, and year are protected from replacement by the validator.
 
-The system doesn't just check for equality; it understands bibliographic data:
+## Saving
 
-- **Normalization**: Standardizes author names, page numbers, and dates before comparing.
-- **Fuzzy Matching**: Detects minor stylistic differences (like "Journal of..." vs "J. of...") to avoid false alarms.
+The CLI and GUI use the same writer. It patches eligible field values in the original text and inserts new fields at verified positions. Citekeys, comments, macros, custom fields, and supported custom entry types retain their original text outside the edited spans. The writer refuses to replace a field expressed as a macro or concatenation.
 
-## Data Source Priority
-
-When multiple sources provide data for the same field, the validator applies a strict priority system to ensure the highest quality metadata.
-
-| Priority | Source               | Best For                          |
-| :------- | :------------------- | :-------------------------------- |
-| **1**    | **Crossref**         | Official DOIs, Publisher Metadata |
-| **2**    | **arXiv**            | Preprints, Latest Revisions       |
-| **3**    | **Zenodo**           | Datasets, Software, GitHub Links  |
-| **4**    | **DBLP**             | Computer Science Conferences      |
-| **5**    | **DataCite**         | General Datasets                  |
-| **6**    | **PubMed**           | Biomedical Literature             |
-| **7**    | **Semantic Scholar** | AI-driven discovery, Missing DOIs |
-| **8**    | **OpenAlex**         | General Backup                    |
-
-## Scoring & Status Logic
-
-Each field in an entry is assigned a validation status based on the comparison:
-
-- <span class="badge badge-status-identical">Identical</span>: Perfect match (after normalization).
-- <span class="badge badge-status-different">Different</span>: Content matches but format differs slightly (>70% similarity).
-- <span class="badge badge-status-conflict">Conflict</span>: Significant content mismatch (e.g., completely different year).
-- <span class="badge badge-status-review">Review</span>: Using data from API to fill a missing local field.
+Before replacing the destination, the writer checks that the patched bibliography reparses to exactly the intended entries and that the input and destination snapshots still match the review. It verifies a temporary sibling file and then replaces the destination atomically. If validation is incomplete or the filesystem cannot perform the replacement, the save fails. After external edits, restart validation and review the new proposals.

@@ -9,19 +9,19 @@ BibTeX Validator
         :link: usage
         :link-type: doc
 
-        Automatically validate **DOIs** and **arXiv IDs** in your BibTeX files to ensure all references are correct and accessible.
+        Lint BibTeX, check cited publications against provider evidence, and compare citekeys with compiled manuscript files.
 
     .. grid-item-card:: :octicon:`database;1em;sd-text-primary` Enrichment
         :link: sources
         :link-type: doc
 
-        Enrich your references with metadata from **Crossref**, **arXiv**, **Google Scholar**, **DBLP**, **PubMed**, **Zenodo**, **DataCite**, and **OpenAlex**.
+        Look up publication metadata and fill eligible missing fields when the cited work is confirmed.
 
     .. grid-item-card:: :octicon:`browser;1em;sd-text-warning` Interactive GUI
         :link: gui
         :link-type: doc
 
-        Review changes, resolve conflicts, and manage your bibliography with a modern, interactive web-based interface.
+        Compare local and candidate values and save individual field choices in your browser.
 
     .. grid-item-card:: :octicon:`code;1em;sd-text-info` Python API
         :link: api
@@ -44,15 +44,8 @@ BibTeX Validator
 Features
 --------
 
-- **Validation**:
-  Checks if DOIs and arXiv IDs are valid and reachable.
+- **Offline checks** keep bibliography linting and citation checks local.
 
-- **Enrichment**:
-  Fetches metadata from multiple high-quality sources:
+- **Online checks** collect evidence from eight sources.
 
-  :gui-badge-crossref:`Crossref` :gui-badge-arxiv:`arXiv` :gui-badge-scholar:`Google Scholar` :gui-badge-dblp:`DBLP` :gui-badge-pubmed:`PubMed` :gui-badge-zenodo:`Zenodo` :gui-badge-datacite:`DataCite` :gui-badge-openalex:`OpenAlex`
-
-- **Visual Feedback**:
-  Clear visual indicators for the status of each field:
-
-  :gui-status-review:`Review` :gui-status-conflict:`Conflict` :gui-status-different:`Different` :gui-status-identical:`Identical`
+  :gui-badge-crossref:`Crossref` :gui-badge-arxiv:`arXiv` :gui-badge-scholar:`Semantic Scholar` :gui-badge-dblp:`DBLP` :gui-badge-pubmed:`PubMed` :gui-badge-zenodo:`Zenodo` :gui-badge-datacite:`DataCite` :gui-badge-openalex:`OpenAlex`

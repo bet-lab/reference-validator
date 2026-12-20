@@ -17,8 +17,14 @@ This handbook covers the validator's current behavior and the boundaries that ma
 
 | Path | Responsibility | Change trigger |
 | --- | --- | --- |
-| [`validate_bibtex.py`](../../validate_bibtex.py) | Entry point, validation rules, provider calls, and browser review | Runtime behavior changes |
+| [`validate_bibtex.py`](../../validate_bibtex.py), [`cli.py`](../../reference_validator/cli.py) | Public imports, command-line options, and exit codes | CLI or public API changes |
+| [`validator.py`](../../reference_validator/validator.py), [`schema.py`](../../reference_validator/schema.py) | Ordered validation, local linting, and shared edit authorization | Validation or edit policy changes |
+| [`source.py`](../../reference_validator/source.py) | Source spans, destination checks, and atomic replacement | Parsing or persistence changes |
+| [`matching.py`](../../reference_validator/matching.py), [`providers.py`](../../reference_validator/providers.py) | Publication identity, proposal decisions, and metadata lookups | Match rules or provider behavior changes |
+| [`reports.py`](../../reference_validator/reports.py), [`citations.py`](../../reference_validator/citations.py) | Text and JSON reports, strict classifications, and manuscript citekey checks | Reports or manuscript checks change |
+| [`gui.py`](../../reference_validator/gui.py), [`review.html`](../../reference_validator/review.html) | Local review API and browser controls | GUI review or save behavior changes |
 | [`pyproject.toml`](../../pyproject.toml), [`uv.lock`](../../uv.lock) | Python distribution, command entry point, and resolved dependencies | Packaging or dependencies change |
 | [`references_test.bib`](../../references_test.bib), [`comprehensive_test.bib`](../../comprehensive_test.bib) | Sample bibliographies for exercising the validator | Example inputs or coverage change |
+| [`tests/`](../../tests/), [test workflow](../../.github/workflows/tests.yml) | Offline regression checks, manuscript compilation, and installed-wheel smoke checks | Runtime verification or CI changes |
 | [`docs/source/`](../source/), [docs workflow](../../.github/workflows/docs.yml) | Public Sphinx guide and deployment | Published guidance or its build changes |
 | [`docs/adr/`](../adr/index.md) | Design decisions and proposals | A design decision is proposed or changes |

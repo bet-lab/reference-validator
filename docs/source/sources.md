@@ -2,107 +2,70 @@
 
 # Supported Data Sources
 
-**BibTeX Validator** integrates with a wide range of academic databases to ensure your references are accurate and complete.
+Online validation sends identifiers or search terms derived from the bibliography to the providers below. Search queries can include the title and authors. Use `--offline` for local checks without provider requests.
 
 ::::{grid} 1
 :gutter: 3
 
-:::{grid-item-card}
+:::{grid-item-card} Crossref
 :link: https://www.crossref.org/
 
-<div style="display: flex; align-items: center; gap: 12px; margin-bottom: 8px;">
-  <span class="badge badge-source-crossref">Crossref</span>
-  <span style="font-size: 1.1rem; font-weight: 600;">Primary Source for DOIs</span>
-</div>
+Looks up DOIs and supplies publication metadata such as title, authors, publication year, venue, volume, issue, and pages.
+:::
 
-- **Validates**: DOIs
-- **Fetches**: Title, Author, Journal, Year, Volume, Issue, Pages
-- **Logic**: Queries directly using the DOI. If a DOI is missing, it attempts to find one via other sources.
-  :::
-
-:::{grid-item-card}
+:::{grid-item-card} arXiv
 :link: https://arxiv.org/
 
-<div style="display: flex; align-items: center; gap: 12px; margin-bottom: 8px;">
-  <span class="badge badge-source-arxiv">arXiv</span>
-  <span style="font-size: 1.1rem; font-weight: 600;">Preprint Repository</span>
-</div>
+Looks up modern arXiv identifiers found in fields such as `eprint`, `url`, `note`, or an arXiv DOI. Explicit version suffixes such as `v2` are checked. Metadata for the later published article is kept separate from the preprint.
+:::
 
-- **Validates**: arXiv IDs
-- **Fetches**: Title, Author, Year, Abstract, Primary Category
-- **Logic**: Detected via `eprint` field or DOI (e.g., `10.48550/arXiv...`). Handles versioning (v1, v2).
-  :::
+:::{grid-item-card} Semantic Scholar
+:link: https://www.semanticscholar.org/
 
-:::{grid-item-card}
-:link: https://scholar.google.com/
+Searches by title and, when available, authors to find candidate DOIs or arXiv identifiers.
+:::
 
-<div style="display: flex; align-items: center; gap: 12px; margin-bottom: 8px;">
-  <span class="badge badge-source-semantic-scholar">Google Scholar</span>
-  <span style="font-size: 1.1rem; font-weight: 600;">Citation & Search Backup</span>
-</div>
-
-- **Fetches**: Citation counts, missing DOIs
-- **Logic**: Searches by title/author if other identifiers are missing. **Note**: Can be rate-limited.
-  :::
-
-:::{grid-item-card}
+:::{grid-item-card} DBLP
 :link: https://dblp.org/
 
-<div style="display: flex; align-items: center; gap: 12px; margin-bottom: 8px;">
-  <span class="badge badge-source-dblp">DBLP</span>
-  <span style="font-size: 1.1rem; font-weight: 600;">Computer Science Bibliography</span>
-</div>
+Searches computer science publications by title and, when available, authors. Returned identifiers can be looked up separately.
+:::
 
-- **Fetches**: Accurate conference/journal metadata
-- **Logic**: Prioritized for Computer Science papers. Excellent for resolving abbreviations.
-  :::
-
-:::{grid-item-card}
+:::{grid-item-card} PubMed
 :link: https://pubmed.ncbi.nlm.nih.gov/
 
-<div style="display: flex; align-items: center; gap: 12px; margin-bottom: 8px;">
-  <span class="badge badge-source-pubmed">PubMed</span>
-  <span style="font-size: 1.1rem; font-weight: 600;">Biomedical Literature</span>
-</div>
+Looks up the PMID supplied in `pmid` or `pubmed` and checks the returned identifier.
+:::
 
-- **Fetches**: Metadata via PMID
-- **Logic**: Triggered if a `pmid` field is present.
-  :::
-
-:::{grid-item-card}
+:::{grid-item-card} OpenAlex
 :link: https://openalex.org/
 
-<div style="display: flex; align-items: center; gap: 12px; margin-bottom: 8px;">
-  <span class="badge badge-source-openalex">OpenAlex</span>
-  <span style="font-size: 1.1rem; font-weight: 600;">Comprehensive Metadata</span>
-</div>
+Searches by title or looks up a DOI when the DOI registries return no record. OpenAlex can supply evidence for review but does not independently confirm a DOI for editing.
+:::
 
-- **Fetches**: High-quality open metadata
-- **Logic**: Used as a robust backup for many fields using DOIs or Titles.
-  :::
-
-:::{grid-item-card}
+:::{grid-item-card} Zenodo
 :link: https://zenodo.org/
 
-<div style="display: flex; align-items: center; gap: 12px; margin-bottom: 8px;">
-  <span class="badge badge-source-zenodo">Zenodo</span>
-  <span style="font-size: 1.1rem; font-weight: 600;">General Purpose Repository</span>
-</div>
+Looks up Zenodo record DOIs of the form `10.5281/zenodo.NUMBER`.
+:::
 
-- **Fetches**: Dataset and software citation metadata
-- **Logic**: Triggered for Zenodo DOIs.
-  :::
-
-:::{grid-item-card}
+:::{grid-item-card} DataCite
 :link: https://datacite.org/
 
-<div style="display: flex; align-items: center; gap: 12px; margin-bottom: 8px;">
-  <span class="badge badge-source-datacite">DataCite</span>
-  <span style="font-size: 1.1rem; font-weight: 600;">DOI Registration Agency</span>
-</div>
-
-- **Fetches**: General metadata for DOIs not in Crossref
-- **Logic**: Fallback for non-Crossref DOIs.
-  :::
+Looks up DOIs alongside Crossref and can corroborate records held in repositories.
+:::
 
 ::::
+
+## Lookup Outcomes
+
+| Status | Meaning |
+| --- | --- |
+| `found` | The provider returned a record or candidate. Check the match decision before using it. |
+| `absent` | The provider returned no matching record. |
+| `failed` | The request or response could not be completed, for example because of a timeout or malformed response. |
+| `skipped` | The lookup was inapplicable or intentionally omitted, including in offline mode. |
+
+There is one in-flight request per provider per validation run. Requests to a provider observe the configured `--delay` interval, with a minimum of five seconds for arXiv. The validator retries transient failures up to three total attempts and respects supported `Retry-After` values. A retry delay beyond its waiting limit is reported as a failure.
+
+The validator draws proposals from independently matched identifier records. Competing candidates or conflicting records can require review instead of an automatic change. See the [validation logic](logic.md).

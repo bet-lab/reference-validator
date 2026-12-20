@@ -28,6 +28,6 @@ Shared rules let one set of fixtures check decisions across both interfaces. Pre
 
 ## Consequences
 
-The proposal needs implementation and verification before it can describe current behavior. The CLI and GUI need tests covering shared decisions, accepted changes, preservation of local source text, and recovery from failed or stale saves.
+The CLI and GUI now use the same validation and change application in the Python package. The writer preserves source text outside approved edits and rejects stale saves. The offline suite exercises shared decisions, field acceptance, source preservation, and failed saves. Its LaTeX regression compiles a manuscript before and after an update and checks that both citekeys remain in the bibliography.
 
 The [reference integrity proposal](../superpowers/specs/2026-12-20-reference-integrity.md) outlines the rollout and regression checks.

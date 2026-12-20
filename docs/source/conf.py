@@ -1,12 +1,13 @@
 import os
 import sys
 from datetime import date
+from importlib.metadata import version as installed_version
 
 # -- Project information -----------------------------------------------------
 project = "BibTeX Validator"
 copyright = f"{date.today().year}, Wonjun Choi"
 author = "Wonjun Choi"
-release = "1.0.0"
+release = installed_version("bibtex-validator")
 
 # -- General configuration ---------------------------------------------------
 extensions = [
@@ -24,7 +25,6 @@ extensions = [
     "sphinxext.opengraph",
     "sphinx_sitemap",
     "sphinxcontrib.mermaid",
-    "sphinxext.rediraffe",
     "sphinx_last_updated_by_git",
 ]
 
@@ -35,6 +35,7 @@ exclude_patterns = []
 html_theme = "shibuya"
 html_static_path = ["_static"]
 html_title = "BibTeX Validator"
+html_baseurl = "https://bet-lab.github.io/reference-validator/"
 
 # Custom CSS and JavaScript files
 # Load external resources (CDN) and local custom files
@@ -52,13 +53,11 @@ html_js_files = [
 
 # Shibuya theme options
 html_theme_options = {
-    "light_logo": "_static/logo-light.svg",  # Optional: add logo if available
-    "dark_logo": "_static/logo-dark.svg",  # Optional: add logo if available
     "github_url": "https://github.com/bet-lab/reference-validator",
     "nav_links": [
         {
             "title": "Documentation",
-            "url": "https://wonjun.github.io/reference-validator/",
+            "url": html_baseurl,
         },
     ],
 }
@@ -75,23 +74,17 @@ myst_heading_anchors = 3
 # add these directories to sys.path here.
 sys.path.insert(0, os.path.abspath("../.."))
 
-# -- Options for sphinx-sitemap ----------------------------------------------
-# GitHub Pages URL 설정 (실제 배포 URL로 변경 필요)
-html_baseurl = "https://wonjun.github.io/reference-validator/"
-
 # -- Options for sphinxext-opengraph -----------------------------------------
 # Open Graph 메타 태그 설정
 ogp_site_url = html_baseurl
 ogp_description = (
-    "BibTeX validator and enricher using Crossref, arXiv, and Google Scholar APIs"
+    "Validate BibTeX references and review evidence-backed bibliographic corrections"
 )
-ogp_image = f"{html_baseurl}_static/og-image.png"  # 선택사항: 이미지가 있는 경우
 
 # -- Options for sphinx.ext.intersphinx -------------------------------------
 # 외부 프로젝트 문서와의 상호 참조 설정
 intersphinx_mapping = {
     "python": ("https://docs.python.org/3", None),
-    "bibtexparser": ("https://bibtexparser.readthedocs.io/en/stable/", None),
     "requests": ("https://requests.readthedocs.io/en/stable/", None),
     "fastapi": ("https://fastapi.tiangolo.com/", None),
 }
