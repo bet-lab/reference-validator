@@ -2,6 +2,7 @@
 
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import RLock
@@ -111,7 +112,7 @@ class BibTeXValidator(ProviderMixin, SchemaMixin):
         self.results: List[ValidationResult] = []
         self.applied: Dict[str, Dict[str, str]] = {}
         self._lock = RLock()
-        self._validated = False
+        self._validated_results: Optional[List[ValidationResult]] = None
 
     def validate_entry(self, entry: Dict, index: int = 0, total: int = 0) -> ValidationResult:
         """Lint a copy and check publication identity using the original fields."""
@@ -144,7 +145,7 @@ class BibTeXValidator(ProviderMixin, SchemaMixin):
     ) -> List[ValidationResult]:
         """Collect one ordered result per parsed entry, including worker errors."""
         with self._lock:
-            self._validated = False
+            self._validated_results = None
             total = len(self._entries)
             results = []
             with ThreadPoolExecutor(max_workers=max_workers) as pool:
@@ -168,16 +169,33 @@ class BibTeXValidator(ProviderMixin, SchemaMixin):
                     if show_progress:
                         print(f"[{i + 1}/{total}] {result.entry_key}", file=sys.stderr)
             self.results = results
-            self._validated = True
+            # Public results are mutable for compatibility. Keep the evidence
+            # and exact choices that this run actually authorized private.
+            self._validated_results = deepcopy(results)
             return results
+
+    def _review_generation(self, results):
+        """Identify the run by its original records, even for a shallow list copy.
+
+        Callers hold _lock from this check through any review state changes.
+        """
+        if len(results) != len(self.results) or any(
+            shown is not current for shown, current in zip(results, self.results)
+        ):
+            return None
+        if self.results != self._validated_results:
+            return None
+        return self._validated_results
 
     def _checked_results(self) -> Dict[str, ValidationResult]:
         if self.issues:
             raise SourceError("Cannot edit bibliography: " + "; ".join(self.issues))
-        if not self._validated or len(self.results) != len(self._entries):
+        if self._validated_results is None or len(self.results) != len(self._entries):
             raise SourceError("Validate the complete bibliography before saving")
+        if self.results != self._validated_results:
+            raise SourceError("Validation results changed. Validate again before saving.")
         by_key = {}
-        for entry, result in zip(self._entries, self.results):
+        for entry, result in zip(self._entries, self._validated_results):
             key = entry["ID"]
             if result.failed or result.entry_key != key or key in by_key:
                 raise SourceError(f"Incomplete or ambiguous validation for {key}")

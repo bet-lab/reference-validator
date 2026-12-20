@@ -7,6 +7,8 @@ import sys
 import threading
 import webbrowser
 from collections import Counter
+from contextlib import contextmanager
+from copy import deepcopy
 from pathlib import Path
 
 import uvicorn
@@ -122,6 +124,14 @@ def create_gui_app(validator, results) -> FastAPI:
     """Serve a fixed set of proposals and reflect only successfully saved values."""
     app = FastAPI(title="BibTeX Validator", openapi_url=None)
     app.state.validator = validator
+    reviewed = tuple(results)
+    legacy = all(getattr(r, "decision", None) is None for r in reviewed)
+    generation = None
+    if not legacy:
+        with validator._lock:
+            generation = validator._review_generation(reviewed)
+    # Keep the displayed report stable even if a caller edits public results.
+    results = deepcopy(generation if generation is not None else list(reviewed))
     app.state.results = results
     # /accept stages a preview only. /save always requires an explicit field list.
     staged = app.state.accepted_changes = {}
@@ -151,9 +161,17 @@ def create_gui_app(validator, results) -> FastAPI:
             raise HTTPException(404, "Entry not found.")
         return by_key[key]
 
-    def writable():
+    @contextmanager
+    def mutation():
         if issues:
             raise HTTPException(409, " ".join(issues))
+        if generation is None:
+            raise HTTPException(409, "This review does not match the validated bibliography.")
+        # No awaits in this section. Revalidation and the writer share this RLock.
+        with validator._lock:
+            if generation is not validator._review_generation(reviewed) or results != generation:
+                raise HTTPException(409, "Validation changed. Open a new review.")
+            yield
 
     def saved(key):
         return getattr(validator, "applied", {}).get(key, {})
@@ -262,25 +280,25 @@ def create_gui_app(validator, results) -> FastAPI:
         single = request.url.path.endswith("/accept_all")
         data = await _payload(request, *(("entry_key",) if single else ()))
         key = lookup(data.get("entry_key")).entry_key if single else None
-        writable()
-        changes = {k: automatic(k) for k in ([key] if single else by_key)}
-        changes = {k: fields for k, fields in changes.items() if fields}
-        if changes:
-            # A rejected missing field must stay rejected even during later bulk saves.
-            if rejected:
+        if legacy and not issues:
+            return {"success": True, "modified_count": 0, **await entries()}
+        with mutation():
+            changes = {k: automatic(k) for k in ([key] if single else by_key)}
+            changes = {k: fields for k, fields in changes.items() if fields}
+            if changes:
+                # Apply exactly the pending choices shown in this review.
                 _apply(validator.apply_changes, changes)
-            else:
-                _apply(validator.apply_automatic, key)
-            for k, fields in changes.items():
-                applied_sources.update({(k, f): source for f, source in fields.items()})
-                staged.pop(k, None)
+                for k, fields in changes.items():
+                    applied_sources.update({(k, f): source for f, source in fields.items()})
+                    staged.pop(k, None)
         return {"success": True, "modified_count": len(changes), **await entries()}
 
     @app.post("/api/reject_all_global")
     async def reject_all(request: Request):
         await _payload(request)
-        rejected.update((key, f) for key in by_key for f in pending(key))
-        staged.clear()
+        with mutation():
+            rejected.update((key, f) for key in by_key for f in pending(key))
+            staged.clear()
         return {"success": True, "count": len(results)}
 
     @app.post("/api/restore")
@@ -290,14 +308,14 @@ def create_gui_app(validator, results) -> FastAPI:
         field = data.get("field")
         if not isinstance(field, str) or field not in options[key]:
             raise HTTPException(400, "Unknown field.")
-        if field in saved(key):
-            writable()
-            _apply(validator.apply_changes, {}, {key: [field]})
-            applied_sources.pop((key, field), None)
-        elif (key, field) in rejected:
-            rejected.remove((key, field))
-        else:
-            raise HTTPException(409, "No change to undo.")
+        with mutation():
+            if field in saved(key):
+                _apply(validator.apply_changes, {}, {key: [field]})
+                applied_sources.pop((key, field), None)
+            elif (key, field) in rejected:
+                rejected.remove((key, field))
+            else:
+                raise HTTPException(409, "No change to undo.")
         return {"success": True}
 
     @app.post("/api/accept")
@@ -318,40 +336,39 @@ def create_gui_app(validator, results) -> FastAPI:
             raise HTTPException(400, "Choose a source only for an accepted field.")
         if (not accepted and not declined) or set(accepted).intersection(declined):
             raise HTTPException(400, "Choose each field once.")
-        available = pending(key)
-        if (set(accepted) | set(declined)) - available.keys():
-            raise HTTPException(409, "Unknown or already reviewed field.")
-        chosen = {}
-        for field in accepted:
-            choices = available[field]
-            source = sources.get(field, "")
-            if not isinstance(source, str):
-                raise HTTPException(400, "Source must be a name.")
-            choice = (
-                choices[0]
-                if source == ""
-                else next((o for o in choices if o["source"] == source), None)
-            )
-            if not choice or not choice["selectable"]:
-                raise HTTPException(409, "No verified proposal from that source.")
-            if (len(accepted) + len(declined) > 1 or not source) and not choice["automatic"]:
-                raise HTTPException(400, "Accept this field individually with its source.")
-            chosen[field] = choice
-        if chosen:
-            writable()
-        if request.url.path.endswith("/accept"):
-            if declined:
-                raise HTTPException(400, "Use /api/save to reject fields.")
-            staged.setdefault(key, {}).update({f: o["value"] for f, o in chosen.items()})
-        else:
-            if chosen:
-                _apply(
-                    validator.apply_changes,
-                    {key: {f: o["source"] for f, o in chosen.items()}},
+        with mutation():
+            available = pending(key)
+            if (set(accepted) | set(declined)) - available.keys():
+                raise HTTPException(409, "Unknown or already reviewed field.")
+            chosen = {}
+            for field in accepted:
+                choices = available[field]
+                source = sources.get(field, "")
+                if not isinstance(source, str):
+                    raise HTTPException(400, "Source must be a name.")
+                choice = (
+                    choices[0]
+                    if source == ""
+                    else next((o for o in choices if o["source"] == source), None)
                 )
-                applied_sources.update({(key, f): o["source"] for f, o in chosen.items()})
-            rejected.update((key, f) for f in declined)
-            staged.pop(key, None)
+                if not choice or not choice["selectable"]:
+                    raise HTTPException(409, "No verified proposal from that source.")
+                if (len(accepted) + len(declined) > 1 or not source) and not choice["automatic"]:
+                    raise HTTPException(400, "Accept this field individually with its source.")
+                chosen[field] = choice
+            if request.url.path.endswith("/accept"):
+                if declined:
+                    raise HTTPException(400, "Use /api/save to reject fields.")
+                staged.setdefault(key, {}).update({f: o["value"] for f, o in chosen.items()})
+            else:
+                if chosen:
+                    _apply(
+                        validator.apply_changes,
+                        {key: {f: o["source"] for f, o in chosen.items()}},
+                    )
+                    applied_sources.update({(key, f): o["source"] for f, o in chosen.items()})
+                rejected.update((key, f) for f in declined)
+                staged.pop(key, None)
         return {
             "success": True,
             "accepted_count": len(chosen),

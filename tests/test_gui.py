@@ -1,6 +1,7 @@
 """Exercise browser routes in process, with no server or metadata requests."""
 
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -166,6 +167,90 @@ class ReviewTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status_code, 400)
         self.assertEqual(await self.detail(), before)
         self.assertEqual(self.source.read_bytes(), SOURCE)
+
+    async def test_revalidation_blocks_every_mutation_and_preserves_preview(self):
+        approval = dict(self.individual, selected_sources={"journal": "crossref"})
+        await self.post("accept", **approval)
+        staged = deepcopy(self.app.state.accepted_changes)
+        before = await self.detail()
+
+        def changed(entry, offline):
+            records = evidence(entry, offline)
+            for record in records.values():
+                if record.status == "found":
+                    record.data.update(journal="Other Journal", volume="9", pages="12--14")
+            return records
+
+        with patch.object(self.validator, "lookup", side_effect=changed):
+            fresh = self.validator.validate_all(False)
+        for route, payload in (
+            ("save", approval),
+            ("accept", {"entry_key": "paper", "accepted_fields": ["volume"]}),
+            ("accept_all", {"entry_key": "paper"}),
+            ("accept_all_global", {}),
+            ("save", {"entry_key": "paper", "rejected_fields": ["volume"]}),
+            ("reject_all_global", {}),
+        ):
+            with self.subTest(route=route, payload=payload):
+                await self.post(route, 409, **payload)
+                self.assertEqual(await self.detail(), before)
+                self.assertEqual(self.app.state.accepted_changes, staged)
+                self.assertEqual(self.validator.applied, {})
+                self.assertEqual(self.source.read_bytes(), SOURCE)
+
+        # Opening a new app with the old report cannot revive its approvals.
+        self.client = self.client_for(create_gui_app(self.validator, self.results))
+        await self.post("save", 409, **approval)
+        await self.post("accept_all_global", 409)
+        self.assertEqual(self.source.read_bytes(), SOURCE)
+        self.client = self.client_for(create_gui_app(self.validator, list(fresh)))
+        await self.post("save", **approval)
+        self.assertEqual(self.validator.applied, {"paper": {"journal": "Other Journal"}})
+
+    async def test_identical_revalidation_does_not_authorize_stale_undo(self):
+        await self.post("save", **self.individual)
+        await self.post("save", entry_key="paper", rejected_fields=["volume"])
+        saved = self.source.read_bytes()
+        before = await self.detail()
+        with patch.object(self.validator, "lookup", side_effect=evidence):
+            self.assertEqual(self.validator.validate_all(False), self.results)
+        for field in ("journal", "volume"):
+            await self.post("restore", 409, entry_key="paper", field=field)
+        await self.post("accept_all_global", 409)
+        self.assertEqual(await self.detail(), before)
+        self.assertEqual(self.source.read_bytes(), saved)
+
+    async def test_changed_proposal_or_provider_data_cannot_replace_reviewed_values(self):
+        before = await self.detail()
+        result = self.results[0]
+        result.evidence["crossref"].data["volume"] = "99"
+        await self.post("save", 409, **self.individual)
+        self.assertEqual(await self.detail(), before)
+        result.evidence["crossref"].data["volume"] = "7"
+        next(p for p in result.decision.proposals if p.field == "volume").value = "99"
+        await self.post("accept_all_global", 409)
+        self.client = self.client_for(create_gui_app(self.validator, self.results))
+        await self.post("accept_all", 409, entry_key="paper")
+        self.assertEqual(self.source.read_bytes(), SOURCE)
+
+    async def test_revalidation_lock_is_held_before_calling_writer(self):
+        apply = self.validator.apply_changes
+
+        def can_revalidate():
+            if not self.validator._lock.acquire(blocking=False):
+                return False
+            self.validator._lock.release()
+            return True
+
+        def checked_apply(*args):
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                self.assertFalse(pool.submit(can_revalidate).result(timeout=5))
+            apply(*args)
+
+        with patch.object(self.validator, "apply_changes", side_effect=checked_apply):
+            await self.post("accept_all_global")
+            await self.post("save", **self.individual)
+            await self.post("restore", entry_key="paper", field="journal")
 
     async def test_stale_save_preserves_all_review_state(self):
         payload = dict(self.individual, selected_sources={"journal": "crossref"})

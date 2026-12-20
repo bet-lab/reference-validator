@@ -186,6 +186,22 @@ class ValidatorTests(unittest.TestCase):
         validator.apply_changes({"one": {"journal": ""}})
         self.assertEqual(validator.db.entries[0]["journal"], "Default")
 
+    def test_mutating_returned_proposals_cannot_change_authorized_writes(self):
+        validator = self.reviewed()
+        validator.apply_automatic()
+        saved = self.output.read_bytes()
+        result = validator.results[0]
+        next(p for p in result.decision.proposals if p.field == "journal").value = "Unreviewed"
+        for operation in (
+            validator.apply_automatic,
+            lambda: validator.apply_changes({"one": {"journal": "crossref"}}),
+            lambda: validator.apply_changes({}, {"one": ["volume"]}),
+        ):
+            with self.assertRaises(SourceError):
+                operation()
+        self.assertEqual(validator.applied, {"one": {"volume": "7"}})
+        self.assertEqual(self.output.read_bytes(), saved)
+
     def test_interrupted_restore_keeps_last_successful_save(self):
         validator = self.reviewed()
         validator.apply_automatic()
