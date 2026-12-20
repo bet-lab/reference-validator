@@ -38,6 +38,8 @@ The validator skips a publication field if any confirmed source supplies ambiguo
 
 ## Saving
 
+The browser can display local findings while provider checks run. Saving requires completed validation and a current review revision. The browser submits queued fills together for one checked write. A selectable conflict or other manual proposal is saved separately with the chosen provider.
+
 The CLI and GUI use the same writer. It patches eligible field values in the original text and inserts new fields at verified positions. Citekeys, comments, macros, custom fields, and supported custom entry types retain their original text outside the edited spans. The writer refuses to replace a field expressed as a macro or concatenation.
 
 Before replacing the destination, the writer checks that the patched bibliography reparses to exactly the intended entries and that the input and destination snapshots still match the review. It verifies a temporary sibling file and then replaces the destination atomically. If validation is incomplete or the filesystem cannot perform the replacement, the save fails. After external edits, restart validation and review the new proposals.

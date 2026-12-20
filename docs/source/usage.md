@@ -9,7 +9,7 @@ bibtex-validator references.bib
 bibtex-validator references.bib --gui
 ```
 
-The first command prints a text report and leaves the bibliography untouched. Both commands normally perform metadata lookups. See the [GUI guide](gui.md) for interactive review.
+The first command prints a text report and leaves the bibliography untouched. The second opens the local review as soon as local diagnostics are ready and shows progress while metadata checks run. Both commands normally perform metadata lookups. See the [GUI guide](gui.md) for interactive review and batch saves.
 
 ## Command-Line Options
 
@@ -22,10 +22,10 @@ The first command prints a text report and leaves the bibliography untouched. Bo
 | `-r PATH`, `--report PATH` | Write the report to a file. The filename gains a `bibtex_` prefix unless it already has one. |
 | `-d SECONDS`, `--delay SECONDS` | Set the minimum interval between requests to the same provider. Use a finite, nonnegative value. Default 1.0. |
 | `--workers N` | Set the number of parallel entry workers. Use a positive integer. Default 30. |
-| `--no-progress` | Hide per-entry progress. |
-| `--gui` | Open a local browser review after validation. |
+| `--no-progress` | Hide per-entry progress in the terminal. |
+| `--gui` | Open the local browser review after local diagnostics, with metadata validation in the background. |
 | `--port N` | Set the local GUI port from 1 through 65535. Default 8010. |
-| `--offline` | Run local checks and mark every provider lookup as skipped. |
+| `--offline` | Run local checks, skip all provider calls, and leave publication metadata unverified. |
 | `--json` | Render the report as versioned JSON. |
 | `--strict` | Return distinct exit codes for findings and incomplete checks. |
 | `--citations AUX_OR_BCF` | Compare citekeys from one compiled LaTeX `.aux` or Biber `.bcf` file with this bibliography. |
