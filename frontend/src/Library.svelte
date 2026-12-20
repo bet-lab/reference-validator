@@ -19,10 +19,24 @@
 
   const pageSize = 80;
   const start = $derived(Math.floor(position / pageSize) * pageSize);
+  // A refresh replaces every row object. Follow only changes to the selected row or its position.
+  const selectedKey = $derived(results[position]?.key);
+  const selectedLine = $derived(results[position]?.line);
   let list: HTMLElement;
   $effect(() => {
+    if (selectedKey === undefined || selectedLine === undefined) return;
     const index = position - start;
-    if (results.length) list.children[index]?.scrollIntoView({ block: "nearest" });
+    const reveal = () => list.children[index]?.scrollIntoView({ block: "nearest" });
+    if (list.clientHeight) return reveal();
+
+    // Mobile navigation hides the list before layout. Follow that selection once on return.
+    const observer = new ResizeObserver(() => {
+      if (!list.clientHeight) return;
+      observer.disconnect();
+      reveal();
+    });
+    observer.observe(list);
+    return () => observer.disconnect();
   });
 </script>
 
