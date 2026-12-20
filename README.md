@@ -45,14 +45,14 @@ bibtex-validator references.bib --report validation_report.txt
 # Lint locally and check citekeys from a compiled LaTeX manuscript
 bibtex-validator references.bib --offline --json --strict --citations manuscript.aux
 
-# Review references, queue fills, and save the queue in one write
-bibtex-validator references.bib --gui
+# Review references and compiled manuscript citations in the browser
+bibtex-validator references.bib --gui --citations manuscript.bcf
 ```
 
 Prefix the command with `uv run` when using a uv project. The default lookup can send identifiers or search terms derived from the bibliography to [supported providers](docs/source/sources.md). The report shows lookup outcomes separately from the decision about which publication the evidence supports.
 
 The GUI opens as soon as local diagnostics are ready and shows progress as metadata checks run in the background. Use `--offline --gui` to review local findings with provider checks marked skipped. The Python installation includes the browser assets and requires no Node.js. See the [GUI guide](docs/source/gui.md).
 
-`--update` fills eligible missing fields on confirmed matches. In the GUI, queue these fills across entries and save them in one checked write. Select a provider and save each eligible conflict or other manual choice individually. The GUI writes to the input bibliography or the destination set by `--output`.
+`--update` fills eligible missing fields on confirmed matches. In the GUI, queue fills across filtered results or the entire bibliography. Review the BibTeX diff and confirm the exact destination before saving the queue or an individual field. The GUI writes to the input bibliography or the destination set by `--output`. If you return to the same browser and review, you can resume matching draft choices before deciding what to save.
 
 `--strict` returns 3 for findings and 4 for incomplete checks. A normal run returns 0. Operational errors return 1 and invalid options return 2. See the [usage guide](https://bet-lab.github.io/reference-validator/usage.html) for the full options, exit codes, and citation check limits.

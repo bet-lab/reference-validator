@@ -5,9 +5,12 @@ import re
 import stat
 from bisect import bisect_right
 from dataclasses import dataclass
+from difflib import unified_diff
+from hashlib import sha256
+from io import StringIO
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Callable, Dict, List, NamedTuple, Optional, Tuple, TypeVar
+from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from bibtexparser.bibdatabase import STANDARD_TYPES, BibDatabase, UndefinedString
 from bibtexparser.bparser import BibTexParser
@@ -35,17 +38,29 @@ def _same_file(a: Path, b: Path) -> bool:
         return False
 
 
-def check_paths(source: Path, output: Optional[Path] = None, report: Optional[Path] = None):
-    """Check effective names. Omit output when the input is read-only."""
+def check_paths(
+    source: Path,
+    output: Optional[Path] = None,
+    report: Optional[Path] = None,
+    *,
+    citations: Optional[Path] = None,
+):
+    """Reject unsafe writes and collisions with either supplied input file."""
     if report is not None:
         _check_target(report, "report")
         if _same_file(source, report) or (output is not None and _same_file(output, report)):
             raise SourceError("The report must be separate from the input and output.")
+        if citations is not None and _same_file(citations, report):
+            raise SourceError(f"The report cannot overwrite the citation file: {citations}")
     if output is not None:
         _check_target(source, "input")
         _check_target(output, "output")
         if source != output and _same_file(source, output):
             raise SourceError("The output aliases the input. Use its exact path to edit in place.")
+        if citations is not None and _same_file(citations, output):
+            raise SourceError(
+                f"The output bibliography cannot overwrite the citation file: {citations}"
+            )
 
 
 class _Version(NamedTuple):
@@ -81,12 +96,9 @@ def _check_version(path: Path, expected: Optional[_Version]):
         raise SourceError(f"{path} changed since loading. Reload before saving.")
 
 
-_Result = TypeVar("_Result")
-
-
 def _commit(
-    path: Path, previous: Optional[_Version], data: bytes, verify: Callable[[], _Result]
-) -> Tuple[_Version, _Result]:
+    path: Path, previous: Optional[_Version], data: bytes, verify: Callable[[], None]
+) -> _Version:
     """Stage and verify the exact bytes on the destination's filesystem."""
     stream = NamedTemporaryFile(dir=path.parent.resolve(), delete=False)
     staged = Path(stream.name)
@@ -95,7 +107,7 @@ def _commit(
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        result = verify()
+        verify()
         _check_target(staged, "temporary file")
         if previous:
             staged.chmod(previous.mode & 0o777)
@@ -105,7 +117,7 @@ def _commit(
         _check_target(path, "destination")
         _check_version(path, previous)
         os.replace(staged, path)
-        return version, result
+        return version
     except BaseException:
         staged.unlink(missing_ok=True)
         raise
@@ -235,6 +247,7 @@ def _record(text: str, header: re.Match):
 
 
 def _parse(text: str):
+    """Return the parsed database, source issues, line positions and exact field spans."""
     parser = BibTexParser(ignore_nonstandard_types=False)
     parser.expect_multiple_parse = True
     db = parser.bib_database
@@ -242,7 +255,7 @@ def _parse(text: str):
     issues: List[str] = []
     positions: List[int] = []
     records: Dict[str, _Record] = {}
-    seen = {}
+    seen: Dict[str, str] = {}
     cursor = 0
     while True:
         orphan = _skip_space(text, cursor)
@@ -260,8 +273,8 @@ def _parse(text: str):
         position = f"line {line}, column {start - starts[line - 1] + 1}"
         if bare:
             # Recognize a likely record only at top level, with a citekey and field.
-            key = _KEY.match(text, cursor)
-            if bare.lower() in _KNOWN_TYPES and key and _FIELD.match(text, key.end()):
+            bare_key = _KEY.match(text, cursor)
+            if bare.lower() in _KNOWN_TYPES and bare_key and _FIELD.match(text, bare_key.end()):
                 issues.append(f"{position}: unparsed {bare} declaration (missing @)")
             continue
         if token[0] != "@":
@@ -326,8 +339,10 @@ def _literal(value: str, original: str) -> str:
 class Bibliography:
     """Review an immutable source, tracking each successful destination version."""
 
-    def __init__(self, source: Path, output: Path):
+    def __init__(self, source: Path, output: Path, *, citations: Optional[Path] = None):
+        """Keep both file versions and guard any supplied citation artifact during writes."""
         self.source, self.output = source, output
+        self._citations = citations
         self._paths = _location(source), _location(output)
         self._input = _read(source)
         self._dest = self._input if source == output else _existing(output)
@@ -379,31 +394,76 @@ class Bibliography:
         chunks.append(self._text[cursor:])
         return "".join(chunks), list(expected.values())
 
-    def apply(self, changes: Dict[str, Dict[str, str]]) -> BibDatabase:
-        """Apply all desired overrides relative to the original, including restores."""
+    def review_key(self, *, offline: bool) -> str:
+        """Identify the loaded or last saved files independently of inode or timestamp.
+
+        Snapshot the destination once so interim reads need no validation lock.
+        Include each file's bytes just once when writing in place.
+        """
+        destination = self._dest
+        digest = sha256(b"review-v1-offline" if offline else b"review-v1-online")
+        for path, _, _ in self._paths:
+            digest.update(os.fsencode(path) + b"\0")
+        if self.source != self.output:
+            digest.update(sha256(self._input.data).digest())
+        if destination is not None:
+            digest.update(sha256(destination.data).digest())
+        return digest.hexdigest()
+
+    def _check_input(self) -> None:
+        """Verify the directory identities and any input not checked as the destination."""
+        check_paths(self.source, self.output, citations=self._citations)
+        if (_location(self.source), _location(self.output)) != self._paths:
+            raise SourceError("A path changed since loading. Reload before saving.")
+        if self.source != self.output:
+            _check_version(self.source, self._input)
+
+    def check_current(self) -> None:
+        """Raise on external edits, including an unexpected file at a new output path."""
+        self._check_input()
+        _check_version(self.output, self._dest)
+
+    def _candidate(self, changes: Dict[str, Dict[str, str]]) -> Tuple[str, BibDatabase]:
+        """Patch the original spans and reject any unintended change on reparse."""
         if self.issues:
             raise SourceError("; ".join(self.issues))
-        check_paths(self.source, self.output)
+        check_paths(self.source, self.output, citations=self._citations)
         if not self._original and self.source != self.output and self._dest and self._dest.data:
             raise SourceError("Cannot replace a nonempty output when the input has no entries.")
         text, expected = self._patch(changes)
+        parsed, issues, _, _ = _parse(text)
+        if issues or parsed.entries != expected:
+            raise SourceError("Reparsing did not reproduce exactly the requested changes.")
+        return text, parsed
+
+    def preview(self, changes: Dict[str, Dict[str, str]]) -> str:
+        """Diff the verified candidate against the destination, or input for a new copy."""
+        text, _ = self._candidate(changes)
+        self.check_current()
+        try:
+            before = self._text if self._dest is None else self._dest.data.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise SourceError(
+                f"Cannot preview {self.output}: the destination is not UTF-8. "
+                "Choose another --output path and reopen review."
+            ) from error
+        previous = self.source if self._dest is None else self.output
+        # Split only at LF, preserving CRLF, the BOM and any final unterminated line.
+        lines = unified_diff(
+            list(StringIO(before)), list(StringIO(text)), previous.name, self.output.name
+        )
+        return "".join(
+            line if line.endswith("\n") else line + "\n\\ No newline at end of file\n"
+            for line in lines
+        )
+
+    def apply(self, changes: Dict[str, Dict[str, str]]) -> BibDatabase:
+        """Apply all desired overrides relative to the original, including restores."""
+        text, parsed = self._candidate(changes)
         data = text.encode("utf-8")
-
-        def verify() -> BibDatabase:
-            parsed, issues, _, _ = _parse(text)
-            if issues or parsed.entries != expected:
-                raise SourceError("Reparsing did not reproduce exactly the requested changes.")
-            check_paths(self.source, self.output)
-            if (_location(self.source), _location(self.output)) != self._paths:
-                raise SourceError("A path changed since loading. Reload before saving.")
-            if self.source != self.output:
-                _check_version(self.source, self._input)
-            return parsed
-
         if self._dest and self._dest.data == data:
-            parsed = verify()
-            _check_version(self.output, self._dest)
+            self.check_current()
         else:
-            self._dest, parsed = _commit(self.output, self._dest, data, verify)
+            self._dest = _commit(self.output, self._dest, data, self._check_input)
         self.db = parsed
         return self.db

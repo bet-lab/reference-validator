@@ -1,5 +1,5 @@
 /** Pure view projections for entry filters, navigation and the unsaved fill list. */
-import type { Entry, Proposal } from "./api.ts";
+import type { Command, Entry, Proposal, Restore, Target } from "./api.ts";
 
 /** A fill keeps the exact source selected when it was added. */
 export interface Fill {
@@ -16,8 +16,9 @@ export function detailRequest(
   key: string | undefined,
   finalRevision: string | undefined,
   busy: boolean,
+  duplicate = false,
 ) {
-  if (busy || !key) return;
+  if (busy || duplicate || !key) return;
   return {
     key,
     accepts: (revision: string) => finalRevision === undefined || revision === finalRevision,
@@ -27,12 +28,14 @@ export function detailRequest(
 /** Count references in each category independently of the active filter. */
 export const filters = {
   All: () => true,
-  "Needs attention": (e: Entry) => e.attention || e.failed || e.errors > 0,
-  Errors: (e: Entry) => e.failed || e.errors > 0,
+  "Needs attention": (e: Entry) => e.attention || e.duplicate || e.failed || e.errors > 0,
+  Errors: (e: Entry) => e.duplicate || e.failed || e.errors > 0,
   Conflicts: (e: Entry) => e.fields_conflict.length + e.fields_different.length > 0,
   Fills: (e: Entry) => e.fields_updated.length > 0,
-  Verified: (e: Entry) => e.status === "confirmed" && !e.attention && !e.errors && !e.failed,
+  Verified: (e: Entry) =>
+    e.status === "confirmed" && !e.attention && !e.duplicate && !e.errors && !e.failed,
   Queued: (e: Entry, queued: Set<string>) => queued.has(e.key),
+  Deferred: (e: Entry, _queued: Set<string>, deferred: Set<string>) => deferred.has(e.key),
 };
 
 /** The active facet can only be one of the labels shown above. */
@@ -80,12 +83,14 @@ export function availableFills(
 ): Fill[] {
   const available: Fill[] = [];
   for (const entry of entries) {
+    if (entry.duplicate) continue;
     for (const field of entry.automatic) {
       const id = fieldId(entry.key, field);
       const choice = selected.get(id);
       const source = entry.automatic_sources[field];
       if (
         !source ||
+        entry.rejected.includes(field) ||
         queued.has(id) ||
         !entry.fields_updated.includes(field) ||
         entry.fields_conflict.includes(field) ||
@@ -100,6 +105,40 @@ export function availableFills(
   return available;
 }
 
+/** Filter the eligible set by the complete result list, independent of paging or current row. */
+export function queueScope(results: Entry[], eligible: Fill[], queued: Fill[]) {
+  const visible = new Set(results.map((entry) => entry.key));
+  return {
+    available: eligible.filter((fill) => visible.has(fill.entry_key)),
+    hidden: queued.filter((fill) => !visible.has(fill.entry_key)),
+  };
+}
+
+/** Distinguish how many fields will change from how many references contain them. */
+export function fieldCount(items: Target[]) {
+  const keys = new Set(items.map((item) => item.entry_key));
+  return `${items.length} field${items.length === 1 ? "" : "s"} in ${keys.size} reference${keys.size === 1 ? "" : "s"}`;
+}
+
+/** Derive undo targets from the accepted command, never from a possibly filtered list. */
+export function undoFor(command: Exclude<Command, Restore>): Restore {
+  if ("changes" in command) {
+    return { restores: command.changes.map(({ entry_key, field }) => ({ entry_key, field })) };
+  }
+  const fields = "rejected_fields" in command ? command.rejected_fields : command.accepted_fields;
+  return { restores: fields.map((field) => ({ entry_key: command.entry_key, field })) };
+}
+
+/** Only session changes and their known reversals can proceed without a file preview. */
+export function needsPreview(command: Command, entries: Entry[]) {
+  if ("rejected_fields" in command) return false;
+  if (!("restores" in command)) return true;
+  const rows = new Map(entries.map((entry) => [entry.key, entry]));
+  return command.restores.some(
+    ({ entry_key, field }) => !rows.get(entry_key)?.rejected.includes(field),
+  );
+}
+
 /** A partial mutation receipt replaces only affected summary rows, preserving order and search context. */
 export function mergeRows(entries: Entry[], changed: Entry[]) {
   const replacements = new Map(changed.map((entry) => [entry.key, entry]));
@@ -108,6 +147,7 @@ export function mergeRows(entries: Entry[], changed: Entry[]) {
 
 /** Present the most actionable state on each compact library row. */
 export function badge(entry: Entry) {
+  if (entry.duplicate) return { label: "Duplicate", tone: "red" };
   if (entry.checking) return { label: "Checking", tone: "" };
   if (entry.failed) return { label: "Failed", tone: "red" };
   if (entry.errors)

@@ -4,6 +4,7 @@ import test from "node:test";
 import * as fc from "fast-check";
 import { safeParse } from "valibot";
 import { type Entry, type Proposal, responses } from "./api.ts";
+import * as review from "./review.ts";
 import {
   availableFills,
   badge,
@@ -32,6 +33,10 @@ function row(key: string, overrides: Partial<Entry> = {}): Entry {
     errors: 0,
     warnings: 0,
     saved_count: 0,
+    duplicate: false,
+    rejected: [],
+    invalid_doi: false,
+    signatures: {},
     automatic: [],
     automatic_sources: {},
     fields_updated: [],
@@ -111,9 +116,14 @@ test("a mutation receipt replaces affected rows without dropping other search re
 });
 
 test("malformed receipts never acknowledge pending changes", async () => {
-  const result = { success: true, revision: "new", changed: [row("paper")] };
+  const result = { success: true, revision: "new", storage_key: "input", changed: [row("paper")] };
   assert.equal(safeParse(responses.mutation, result).success, true);
-  for (const invalid of [{ success: false }, { revision: "" }, { changed: [{}] }]) {
+  for (const invalid of [
+    { success: false },
+    { revision: "" },
+    { changed: [{}] },
+    { storage_key: null },
+  ]) {
     assert.equal(safeParse(responses.mutation, { ...result, ...invalid }).success, false);
   }
   await fc.assert(
@@ -123,6 +133,132 @@ test("malformed receipts never acknowledge pending changes", async () => {
       else assert.ok(parsed.issues.length);
     }),
   );
+});
+
+test("duplicate rows appear under errors and never request ambiguous detail or offer fills", () => {
+  const duplicate = row("twice", {
+    duplicate: true,
+    status: "confirmed",
+    automatic: ["doi"],
+    automatic_sources: { doi: "source" },
+    fields_updated: ["doi"],
+  });
+  assert.equal(filters.Errors(duplicate), true);
+  assert.equal(filters["Needs attention"](duplicate), true);
+  assert.equal(filters.Verified(duplicate), false);
+  assert.equal(badge(duplicate).label, "Duplicate");
+  assert.equal(detailRequest(duplicate.key, "rev", false, duplicate.duplicate), undefined);
+  assert.deepEqual(availableFills([duplicate], new Map(), new Set()), []);
+});
+
+test("deferred references stay independent from the queue", () => {
+  const queued = new Set(["a"]);
+  const deferred = new Set(["b"]);
+  assert.equal(filters.Deferred(row("a"), queued, deferred), false);
+  assert.equal(filters.Deferred(row("b"), queued, deferred), true);
+});
+
+test("queue scope spans all filtered pages and counts hidden fields separately from references", () => {
+  const rows = Array.from({ length: 84 }, (_, index) => row(String(index)));
+  const eligible = rows.map(({ key }) => ({ entry_key: key, field: "doi", source: "source" }));
+  const hidden = [
+    { entry_key: "0", field: "isbn", source: "source" },
+    { entry_key: "0", field: "year", source: "source" },
+  ];
+  const queue = [...hidden, { entry_key: "4", field: "url", source: "source" }];
+  const scope = review.queueScope(rows.slice(1), eligible, queue);
+  assert.deepEqual(scope.available, eligible.slice(1));
+  assert.deepEqual(scope.hidden, hidden);
+  assert.equal(review.fieldCount(queue), "3 fields in 2 references");
+  assert.equal(review.fieldCount(hidden), "2 fields in 1 reference");
+  assert.deepEqual(review.queueScope([], eligible, queue), { available: [], hidden: queue });
+});
+
+test("undo always targets the submitted fields, including after every affected row was filtered out", async () => {
+  await fc.assert(
+    fc.property(
+      fc.array(fc.record({ entry_key: fc.string(), field: fc.string(), source: fc.string() })),
+      (changes) => {
+        assert.deepEqual(review.undoFor({ changes }), {
+          restores: changes.map(({ entry_key, field }) => ({ entry_key, field })),
+        });
+      },
+    ),
+  );
+  assert.deepEqual(
+    review.undoFor({
+      entry_key: "paper",
+      accepted_fields: ["title"],
+      selected_sources: { title: "source" },
+    }),
+    {
+      restores: [{ entry_key: "paper", field: "title" }],
+    },
+  );
+  assert.deepEqual(review.undoFor({ entry_key: "paper", rejected_fields: ["title", "doi"] }), {
+    restores: [
+      { entry_key: "paper", field: "title" },
+      { entry_key: "paper", field: "doi" },
+    ],
+  });
+});
+
+test("only session rejections can skip preview, including their undo", () => {
+  const rows = [row("paper", { rejected: ["title"] })];
+  const rejection = { entry_key: "paper", rejected_fields: ["title"] };
+  const restore = { entry_key: "paper", field: "title" };
+  assert.equal(review.needsPreview(rejection, rows), false);
+  assert.equal(review.needsPreview({ restores: [restore] }, rows), false);
+  assert.equal(review.needsPreview({ restores: [restore] }, []), true);
+  assert.equal(
+    review.needsPreview({ restores: [restore, { entry_key: "paper", field: "year" }] }, rows),
+    true,
+  );
+  assert.equal(review.needsPreview({ changes: [{ ...restore, source: "source" }] }, rows), true);
+  assert.equal(
+    review.needsPreview(
+      { entry_key: "paper", accepted_fields: ["year"], selected_sources: { year: "source" } },
+      rows,
+    ),
+    true,
+  );
+});
+
+test("a listing must identify where changes will go and preserve citation data", () => {
+  const listing = {
+    progress: { running: false, completed: 1, total: 1 },
+    entries: [row("paper")],
+    issues: [],
+    offline: false,
+    file: "input.bib",
+    destination: "/project/enriched.bib",
+    in_place: false,
+    storage_key: "input",
+    citations: {
+      file: "main.aux",
+      undefined: [],
+      unused: ["paper"],
+      wildcard: false,
+      error: "",
+      keys: [],
+    },
+    revision: "v",
+  };
+  const parsed = safeParse(responses.entries, listing);
+  assert.ok(parsed.success);
+  assert.deepEqual(parsed.output, listing);
+  for (const invalid of [{ destination: null }, { in_place: "false" }, { citations: {} }]) {
+    assert.equal(safeParse(responses.entries, { ...listing, ...invalid }).success, false);
+  }
+  assert.ok(safeParse(responses.entries, { ...listing, citations: null }).success);
+});
+
+test("a malformed preview cannot enable confirmation", () => {
+  const payload = { revision: "v", diff: "+ title = {Paper}" };
+  assert.ok(safeParse(responses.preview, payload).success);
+  for (const invalid of [{ revision: "" }, { diff: null }, { diff: 1 }]) {
+    assert.equal(safeParse(responses.preview, { ...payload, ...invalid }).success, false);
+  }
 });
 
 test("preview details supply their own heading, match and field groups between list updates", () => {

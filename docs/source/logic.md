@@ -38,7 +38,9 @@ The validator skips a publication field if any confirmed source supplies ambiguo
 
 ## Saving
 
-The browser can display local findings while provider checks run. Saving requires completed validation and a current review revision. The browser submits queued fills together for one checked write. A selectable conflict or other manual proposal is saved separately with the chosen provider.
+The browser displays local findings while provider checks run. Retrying after a failure reruns only failed entries and keeps results in source order. Editing requires completed validation without failures, a readable and parseable citation artifact if one was supplied, and a current review revision.
+
+The browser previews a unified diff for each queued batch, manual field edit, or undo of saved changes. Previewing uses the same authorization, snapshot, and reparse checks as writing. Confirming a batch writes its eligible fills together. A selectable conflict or other manual proposal is saved separately with the chosen provider.
 
 The CLI and GUI use the same writer. It patches eligible field values in the original text and inserts new fields at verified positions. Citekeys, comments, macros, custom fields, and supported custom entry types retain their original text outside the edited spans. The writer refuses to replace a field expressed as a macro or concatenation.
 

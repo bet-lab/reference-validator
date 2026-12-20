@@ -3,10 +3,10 @@
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, List, Tuple
+from typing import Dict, Iterable, List, Mapping, Set, Tuple
 from xml.etree import ElementTree
 
-__all__ = ["CitationCheck", "check_citations"]
+__all__ = ["CitationCheck", "check_citations", "review_citations"]
 
 _AUX_COMMAND = re.compile(
     r"\\(citation|abx@aux@cite|abx@aux@nocite|abx@aux@nociteall)(?![a-zA-Z@])(.*)"
@@ -64,18 +64,54 @@ def _bcf_keys(path: Path) -> Iterable[Tuple[str, bool]]:
     if local_name != "controlfile":
         raise ValueError("Expected a Biber controlfile XML root")
     records = list(root.iter(f"{namespace}{separator}citekey"))
-    sets = {record.text for record in records if record.get("type") == "set"}
+    sets = {
+        record.text.strip() for record in records if record.get("type") == "set" and record.text
+    }
     for record in records:
-        if record.get("type") == "set":
-            yield record.get("members", ""), True
-        elif record.text and record.text not in sets:
-            yield record.text, True
+        values = record.get("members") if record.get("type") == "set" else record.text
+        for key in map(str.strip, (values or "").split(",")):
+            if key and key not in sets:
+                yield key, True
 
 
 def check_citations(
     path: Path, bibliography_keys: Iterable[str], *, ids_fields: Iterable[str] = ()
 ) -> CitationCheck:
     """Compare manuscript keys, using bibliography ids fields for biblatex and Biber."""
+    # The CLI supplies flat alias lists, so only membership is known there.
+    aliases: Dict[str, Set[str]] = {
+        key.strip(): set() for field in ids_fields for key in field.split(",")
+    }
+    check, _ = _compare(path, bibliography_keys, aliases)
+    return check
+
+
+def review_citations(path: Path, entries: Iterable[Mapping[str, str]]) -> dict:
+    """Report uncited bibliography keys in source order when the artifact permits it."""
+    keys: Dict[str, None] = {}
+    aliases: Dict[str, Set[str]] = {}
+    for entry in entries:
+        key = entry["ID"]
+        keys[key] = None
+        for alias in map(str.strip, entry.get("ids", "").split(",")):
+            if alias:
+                aliases.setdefault(alias, set()).add(key)
+    check, used = _compare(path, keys, aliases)
+    unused = [] if check.error or check.wildcard else [key for key in keys if key not in used]
+    return {
+        "file": path.name,
+        "keys": check.keys,
+        "undefined": check.undefined,
+        "unused": unused,
+        "wildcard": check.wildcard,
+        "error": check.error,
+    }
+
+
+def _compare(
+    path: Path, bibliography_keys: Iterable[str], aliases: Mapping[str, Set[str]]
+) -> Tuple[CitationCheck, Set[str]]:
+    """Track canonical entries separately from the literal keys reported by the CLI."""
     try:
         if path.suffix.lower() == ".aux":
             records = _aux_keys(path)
@@ -86,8 +122,8 @@ def check_citations(
         if not path.is_file():
             raise ValueError("Citation file must be a readable regular file")
         known = set(bibliography_keys)
-        aliases = {key.strip() for field in ids_fields for key in field.split(",")}
-        keys = {}
+        keys: Dict[str, None] = {}
+        used = set()
         undefined = set()
         wildcard = False
         for record, supports_aliases in records:
@@ -96,10 +132,14 @@ def check_citations(
                     wildcard = True
                 elif key:
                     keys[key] = None
-                    if key not in known and (not supports_aliases or key not in aliases):
+                    if key in known:
+                        used.add(key)
+                    elif supports_aliases and key in aliases:
+                        used.update(aliases[key])
+                    else:
                         undefined.add(key)
         return CitationCheck(
             str(path), list(keys), [key for key in keys if key in undefined], wildcard
-        )
+        ), used
     except (OSError, ValueError, ElementTree.ParseError) as error:
-        return CitationCheck(str(path), [], [], error=str(error))
+        return CitationCheck(str(path), [], [], error=str(error)), set()

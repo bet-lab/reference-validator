@@ -10,7 +10,7 @@
   import { fieldId, type Fill } from "./review.ts";
   import ProposalRow from "./ProposalRow.svelte";
 
-  let { detail, locked, here, queue, selected, stage, undo, edit, busy }: {
+  let { detail, locked, here, queue, selected, stage, undo, edit, busy, deferred, defer }: {
     detail: Detail;
     locked: boolean;
     here: Fill[];
@@ -20,6 +20,8 @@
     undo: (fill: Fill) => void;
     edit: (command: Command, message: string) => Promise<void>;
     busy: boolean;
+    deferred: boolean;
+    defer: (key: string) => void;
   } = $props();
 
   const queued = $derived(queue.filter((item) => item.entry_key === detail.entry_key));
@@ -41,6 +43,9 @@
   <div class="meta">
     <code>{detail.entry_key}</code>
     {#if detail.line}<span>Original line {detail.line}</span>{/if}
+    <button type="button" disabled={locked} aria-pressed={deferred} onclick={() => defer(detail.entry_key)}>
+      {deferred ? "Deferred" : "Review later"}
+    </button>
   </div>
   <h1>{detail.title || "Untitled reference"}</h1>
   <p class="byline">
@@ -101,13 +106,13 @@
         <div class="actions">
           <button type="button" disabled={locked} onclick={() => edit({ entry_key: detail.entry_key, rejected_fields: pending }, `Rejected pending suggestions for ${detail.entry_key}.`)}>Reject remaining</button>
           <button type="button" id="stage-entry" disabled={locked || !here.length} onclick={() => stage(here)}>
-            <ListPlus size={16}/> Queue fills <span class="number">{here.length}</span>
+            <ListPlus size={16}/> Queue fills <span class="number">{here.length} {here.length === 1 ? "field" : "fields"}</span>
           </button>
         </div>
       {/if}
     </div>
     {#if proposals.length}
-      <p class="hint">Queue confirmed missing fields for later. Save individual choices immediately.</p>
+      <p class="hint">Queue missing fields for later or save an individual choice. Review the BibTeX diff before writing.</p>
       <div class="comparison-grid">
         <div class="field-row columns" aria-hidden="true">
           <span>Field</span><span>Original BibTeX</span><span>Proposal &amp; source</span><span>Decision</span>
