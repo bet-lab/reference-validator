@@ -3,7 +3,7 @@
 import re
 import unicodedata
 from dataclasses import dataclass, field
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 
 @dataclass
@@ -44,7 +44,8 @@ DOI_LINK = re.compile(r"^https?://(?:dx\.)?doi\.org/", re.IGNORECASE)
 ARXIV = r"\d{4}\.\d{4,5}(?:v\d+)?"
 ARXIV_DOI = re.compile(r"10\.48550/arxiv\.(" + ARXIV + r")", re.IGNORECASE)
 ARXIV_REFERENCE = re.compile(
-    r"(?:arxiv:\s*|arxiv\.org/(?:abs|pdf)/)(" + ARXIV + r")\b", re.IGNORECASE
+    r"(?:arxiv(?:\s+preprint)?(?:\s*:\s*|\s+)|arxiv\.org/(?:abs|pdf)/)(" + ARXIV + r")\b",
+    re.IGNORECASE,
 )
 
 
@@ -69,7 +70,8 @@ def identifiers(fields):
         match = ARXIV_DOI.fullmatch(doi)
         if match:
             ids.add(match.group(1))
-    for text in (fields.get("eprint", ""), fields.get("note", ""), url):
+    for key in ("eprint", "note", "url", "journal", "journaltitle"):
+        text = fields.get(key, "").replace("{", "").replace("}", "")
         ids.update(match.lower() for match in ARXIV_REFERENCE.findall(text))
     eprint = fields.get("eprint", "").strip().lower()
     if re.fullmatch(ARXIV, eprint):
@@ -97,11 +99,14 @@ def identifier_issue(fields, groups):
     return ""
 
 
-def _text(value):
-    # Preserve symbols, digits and word boundaries. A similarity score can hide
-    # changes to an equation, study number or substantive subtitle.
+def _text(value, *, title=False):
+    # TeX commands and math are case-sensitive, and grouping can change meaning.
+    # Require literal agreement rather than trying to interpret part of a formula.
+    if re.search(r"[\\$^_]", value):
+        return value.strip()
     value = unicodedata.normalize("NFC", value).replace("{", "").replace("}", "")
-    return " ".join(value.casefold().split())
+    value = " ".join(value.casefold().split())
+    return value.rstrip(".") if title else value
 
 
 def _authors(value):
@@ -116,7 +121,7 @@ def _authors(value):
 
 def _identity(data):
     return (
-        _text(data.get("title", "")).rstrip("."),
+        _text(data.get("title", ""), title=True),
         _authors(data.get("author", "")) if _text(data.get("author", "")) else (),
         data.get("year", "").strip() or data.get("date", "")[:4],
     )
@@ -212,8 +217,20 @@ def _version_conflict(fields, data):
     )
 
 
+def _publication_text(value: str) -> Optional[str]:
+    """Encode plain provider text once, declining markup and ambiguous TeX syntax."""
+    if (
+        not value.strip()
+        or re.search(r"[\x00-\x1f\x7f{}<>^~]|\\(?![&%#$_])", value)
+        or re.search(r"&(?:[a-zA-Z][a-zA-Z0-9]*|#\d+|#[xX][0-9a-fA-F]+);", value)
+        or len(re.findall(r"(?<!\\)\$", value)) > 1
+    ):
+        return None
+    return re.sub(r"(?<!\\)([&%#$_])", r"\\\1", value)
+
+
 def _propose(fields, records, reason, arxiv):
-    """Use only records independently matched to the verified identifier."""
+    """Build writable candidates from confirmed records, keeping raw evidence intact."""
     permitted = (
         "doi",
         "journal",
@@ -227,6 +244,7 @@ def _propose(fields, records, reason, arxiv):
         "url",
     )
     choices = {}
+    unsupported = set()
     for source, data in records:
         names = ("eprint", "eprinttype") if source == "arxiv" else permitted
         for name in names:
@@ -239,6 +257,15 @@ def _propose(fields, records, reason, arxiv):
             if name == "eprinttype" and "archiveprefix" in fields:
                 continue
             original = fields.get(name, "")
+            if name not in ("doi", "url", "eprint", "eprinttype"):
+                encoded = _publication_text(value)
+                if encoded is None:
+                    # Dropping one provider alone could turn a dispute into an automatic edit.
+                    unsupported.add(name)
+                    continue
+                if _text(value) == _text(original):
+                    continue
+                value = encoded
             if _text(value) == _text(original):
                 continue
             if original and name in ("doi", "eprint", "eprinttype"):
@@ -246,6 +273,8 @@ def _propose(fields, records, reason, arxiv):
             choices.setdefault(name, {}).setdefault(value, source)
     proposals = []
     for name, options in choices.items():
+        if name in unsupported:
+            continue
         original = fields.get(name, "")
         why = reason
         if len(options) > 1:
@@ -262,7 +291,8 @@ def assess(fields: dict, evidence: dict) -> Decision:
     issue = identifier_issue(fields, groups)
     if issue:
         return Decision("review", issue)
-    if not evidence or all(e.status == "skipped" for e in evidence.values()):
+    inheritance = [key for key in ("crossref", "xdata") if key in fields]
+    if not inheritance and all(e.status == "skipped" for e in evidence.values()):
         return Decision("skipped", "No lookup performed")
     doi, arxiv, pmid = (next(iter(group), "") for group in groups)
     if not (doi or arxiv):
@@ -305,6 +335,8 @@ def assess(fields: dict, evidence: dict) -> Decision:
     def decision(status, reason):
         return Decision(status, reason, doi_valid, arxiv_valid)
 
+    if inheritance:
+        return decision("review", f"Fields may be inherited via {', '.join(inheritance)}")
     if wrong_identifier:
         return decision("review", "Returned identifier does not match the lookup")
     if any(e.status == "failed" for e in evidence.values()):

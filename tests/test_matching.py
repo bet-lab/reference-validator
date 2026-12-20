@@ -1,8 +1,9 @@
 """Identity checks are pure and independent of HTTP, storage and worker order."""
 
 import unittest
+from itertools import product
 
-from reference_validator.matching import Evidence, assess
+from reference_validator.matching import Evidence, assess, discover, identifiers
 
 DOI = "10.1234/test"
 IDENTITY = {"title": "A study of {DNA}", "author": "Lee, Jane", "year": "2025"}
@@ -38,6 +39,121 @@ class MatchingTests(unittest.TestCase):
         self.assertTrue(proposal.selectable)
         self.assertFalse(proposal.automatic)
         self.assertEqual((proposal.original, proposal.value), ("8", "7"))
+
+    def test_inherited_fields_cannot_be_shadowed_by_provider_values(self):
+        for link in ("crossref", "xdata"):
+            with self.subTest(link=link):
+                local = dict(LOCAL, **{link: "meta"})
+                result = assess(local, {"crossref": record(dict(RESULT, volume="42"))})
+                self.assertTrue(result.doi_valid)
+                self.assertEqual(result.status, "review")
+                self.assertIn(link, result.reason)
+                self.assertFalse(result.proposals)
+                self.assertEqual(assess(local, {"crossref": Evidence("skipped")}).status, "review")
+
+    def test_tex_title_grouping_case_and_commands_have_to_agree(self):
+        for title, other in [
+            ("On $a^{b}c$", "On $a^{bc}$"),
+            ("On $a$", "On $A$"),
+            (r"On \(a_{bc}\)", r"On \(a_{b}c\)"),
+            (r"On \Gamma", r"On \gamma"),
+            (r"On \textbf{a}b", r"On \textbf{ab}"),
+        ]:
+            with self.subTest(title=title, other=other):
+                local = dict(IDENTITY, title=title)
+                hit = dict(RESULT, title=other)
+                self.assertEqual(discover(local, {"dblp": record(hit, "title", title)}), ("", ""))
+                supplied = dict(local, doi=DOI)
+                self.assert_blocked(assess(supplied, {"crossref": record(hit)}))
+                exact = assess(supplied, {"crossref": record(dict(RESULT, title=title))})
+                self.assertEqual(exact.status, "confirmed")
+
+    def test_journal_arxiv_id_and_version_take_precedence_over_search(self):
+        requested = "2501.11111v1"
+        for field in ("journal", "journaltitle"):
+            with self.subTest(field=field):
+                local = dict(IDENTITY, **{field: f"arXiv preprint arXiv:{requested}"})
+                self.assertEqual(identifiers(local)[1], {requested})
+                for other in ("2501.22222", "2501.11111"):
+                    hit = dict(IDENTITY, eprint=other, eprinttype="arxiv")
+                    returned = dict(hit, eprint=other + "v2")
+                    self.assert_blocked(
+                        assess(
+                            local,
+                            {
+                                "semantic_scholar": record(hit, "title", local["title"]),
+                                "arxiv": record(returned, "arxiv", other),
+                            },
+                        )
+                    )
+                    self.assert_blocked(
+                        assess(local, {"arxiv": record(returned, "arxiv", requested)})
+                    )
+                exact = dict(IDENTITY, eprint=requested, eprinttype="arxiv")
+                result = assess(local, {"arxiv": record(exact, "arxiv", requested)})
+                self.assertTrue(result.arxiv_valid)
+                self.assertIn(("eprint", requested), [(p.field, p.value) for p in result.proposals])
+                self.assert_blocked(assess(dict(local, eprint="2501.11111v2"), {}))
+
+    def test_publication_symbols_are_escaped_once_without_changing_evidence(self):
+        """Every mixture of raw and escaped symbols converges to one proposal."""
+        symbols = "&%#$_"
+        escaped = "".join("\\" + symbol for symbol in symbols)
+        for prefixes in product(("", "\\"), repeat=len(symbols)):
+            text = "".join(prefix + symbol for prefix, symbol in zip(prefixes, symbols))
+            with self.subTest(text=text):
+                data = dict(RESULT, journal=text, booktitle=text, publisher=text)
+                evidence = {
+                    "crossref": record(data),
+                    "datacite": record(dict(data, journal=escaped)),
+                }
+                local = dict(LOCAL, volume="7")
+                proposals = assess(local, evidence).proposals
+                self.assertEqual(
+                    [(p.field, p.value, p.automatic) for p in proposals],
+                    [(name, escaped, True) for name in ("journal", "booktitle", "publisher")],
+                )
+                self.assertEqual(data["journal"], text)
+                saved = dict(local, **{p.field: p.value for p in proposals})
+                self.assertFalse(assess(saved, evidence).proposals)
+
+    def test_verbatim_fields_and_local_journal_keep_their_spelling(self):
+        """Only the candidate publication text is encoded for individual review."""
+        doi = "10.1234/a_b"
+        url = "https://example.org/a_b?q=1&lang=en#part"
+        data = dict(RESULT, doi=doi, url=url, journal="A & B")
+        local = dict(IDENTITY, journal="A & B", volume="7")
+        evidence = {
+            "crossref": record(data, identifier=doi),
+            "dblp": record(data, "title", "query"),
+        }
+        self.assertEqual(
+            {p.field: p.value for p in assess(local, evidence).proposals}, {"doi": doi, "url": url}
+        )
+        local.update(doi=doi, url=url, journal=r"{A} \& C")
+        (proposal,) = assess(local, evidence).proposals
+        self.assertEqual((proposal.original, proposal.value), (r"{A} \& C", r"A \& B"))
+        self.assertFalse(proposal.automatic)
+
+    def test_ambiguous_provider_text_cannot_be_inserted_or_imply_consensus(self):
+        """Unsafe text disqualifies that field even when a second source offers plain text."""
+        for text in (
+            r"\emph{A}",
+            r"\TeX",
+            "A{B}",
+            "A~B",
+            "A^B",
+            "<i>A</i>",
+            "A &amp; B",
+            "A\nB",
+            "$x_i$",
+        ):
+            with self.subTest(text=text):
+                evidence = {
+                    "crossref": record(dict(RESULT, journal=text)),
+                    "datacite": record(dict(RESULT, journal="A")),
+                }
+                self.assertEqual([p.field for p in assess(LOCAL, evidence).proposals], ["volume"])
 
     def test_resolving_the_doi_does_not_confirm_a_different_work(self):
         for conflict in [

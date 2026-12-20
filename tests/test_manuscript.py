@@ -1,3 +1,5 @@
+"""Compile real citation artifacts before and after bibliography updates."""
+
 import json
 import os
 import re
@@ -7,6 +9,10 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from reference_validator.matching import Evidence
+from reference_validator.validator import BibTeXValidator
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MANUSCRIPT = r"""\documentclass{article}
@@ -77,7 +83,8 @@ class ManuscriptTests(unittest.TestCase):
                     self.assertEqual(citations["undefined"], undefined)
                     self.assertFalse(citations["error"])
 
-    def test_offline_update_preserves_compiled_citations(self):
+    def setUp(self):
+        """Require the actual toolchain in CI for all manuscript checks."""
         missing = [tool for tool in ("pdflatex", "biber") if not shutil.which(tool)]
         if missing:
             message = "TeX integration requires " + ", ".join(missing)
@@ -85,6 +92,41 @@ class ManuscriptTests(unittest.TestCase):
                 self.fail(message)
             self.skipTest(message)
 
+    def test_confirmed_journal_compiles_after_automatic_update(self):
+        """Biber must pass a printable journal to LaTeX without altering local text."""
+        data = {
+            "doi": "10.1234/paper",
+            "title": "BERT",
+            "author": "Lee, J.",
+            "year": "2025",
+            "journal": "Energy & Buildings",
+        }
+        evidence = {"crossref": Evidence("found", data, method="doi", identifier=data["doi"])}
+        with TemporaryDirectory() as workdir:
+            directory = Path(workdir)
+            (directory / "paper.tex").write_text(MANUSCRIPT, encoding="utf-8")
+            source = directory / "refs.bib"
+            original = BIBLIOGRAPHY.replace(b"journal={AI}", b"doi={10.1234/paper}")
+            source.write_bytes(original)
+            for attempt in range(2):
+                validator = BibTeXValidator(str(source), update_bib=True)
+                with patch.object(validator, "lookup", side_effect=[evidence, {}]):
+                    paper, _ = validator.validate_all(show_progress=False, max_workers=1)
+                self.assertEqual(paper.decision.status, "confirmed")
+                if attempt:
+                    self.assertFalse(paper.decision.proposals)
+                validator.save_updated_bib()
+                if not attempt:
+                    self.compile(directory)
+                self.assertEqual(
+                    source.read_bytes(),
+                    original.replace(
+                        b"mytag={local}", rb"mytag={local}, journal = {Energy \& Buildings}"
+                    ),
+                )
+
+    def test_offline_update_preserves_compiled_citations(self):
+        """The offline CLI preserves the bibliography through repeated updates."""
         with TemporaryDirectory() as workdir:
             baseline = Path(workdir) / "before"
             updated = Path(workdir) / "after"

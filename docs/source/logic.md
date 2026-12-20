@@ -20,11 +20,21 @@ The validator reads UTF-8 source and checks source boundaries against the parsed
 
 The validator records whether each provider found a record, found no record, failed, or was skipped. A record with a matching DOI, arXiv ID, or PMID establishes that the identifier resolved. To confirm the cited work, the validator also requires agreement on normalized title, author list, and year.
 
+Ordinary title text ignores capitalization and protective braces, so `{DNA}` can match `DNA`. Titles containing TeX commands or math markers require an exact match after trimming surrounding whitespace. For example, `On $a^{b}c$` and `On $a^{bc}$` describe different expressions.
+
+The validator also checks `journal` and `journaltitle` for modern arXiv identifiers. A citation such as `arXiv preprint arXiv:2501.11111v1` requests that specific version. A different identifier or version cannot supply an update.
+
 Where discovery is needed, search results can suggest an identifier for a separate lookup. Multiple plausible identifiers, insufficient evidence, disagreements, and incompatible publication versions require review. A preprint's link to its published article is evidence of a relationship between two records. The validator does not use it to replace the cited version.
 
 ### Field proposals
 
+Entries containing `crossref` or `xdata` are review-only. A field that looks missing locally may inherit a value from another record. The validator reports lookup evidence for these entries and offers no edits that could override inherited values.
+
 A proposal records the field, original value, candidate value, provider, and match rationale. The validator limits proposals to fields supported by the confirmed evidence. Automatic edits fill missing fields with a single candidate value. Conflicting candidate values and eligible changes to populated fields require an individual choice. Populated DOI and arXiv identifiers, title, author, and year are protected from replacement by the validator.
+
+Provider evidence retains the original spelling. In publication text proposals, the validator escapes `&`, `%`, `#`, `$`, and `_` once for LaTeX. For example, both `Energy & Buildings` and `Energy \& Buildings` yield `Energy \& Buildings`. This conversion leaves local text, DOIs, URLs, and eprint fields alone.
+
+The validator skips a publication field if any confirmed source supplies ambiguous text for it. This includes TeX commands, braces, angle brackets, HTML entities, carets, tildes, ASCII control characters, and multiple unescaped dollar signs that could delimit math. Check the evidence and enter such values by hand.
 
 ## Saving
 
