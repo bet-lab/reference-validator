@@ -1,15 +1,14 @@
-import asyncio
+import os
+import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
-import json
-import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
 from unittest.mock import patch
 
-from validate_bibtex import BibTeXValidator, ValidationResult, create_gui_app, main
+from fastapi.testclient import TestClient
 
+from validate_bibtex import BibTeXValidator, ValidationResult, create_gui_app, main
 
 BIBLIOGRAPHY = b"""@article{paper,
   title = {{BERT}},
@@ -34,30 +33,6 @@ def run_cli(source, *args):
     return status, stdout.getvalue(), stderr.getvalue()
 
 
-async def request(app, path, data=None):
-    body = json.dumps(data).encode("utf-8")
-    messages = []
-
-    async def receive():
-        return {"type": "http.request", "body": body}
-
-    async def send(message):
-        messages.append(message)
-
-    await app(
-        {
-            "type": "http",
-            "method": "GET" if data is None else "POST",
-            "path": path,
-            "query_string": b"",
-            "headers": [(b"content-type", b"application/json")],
-        },
-        receive,
-        send,
-    )
-    return messages[0]["status"], json.loads(messages[1]["body"])
-
-
 class ContainmentTests(unittest.TestCase):
     def setUp(self):
         directory = TemporaryDirectory()
@@ -67,8 +42,7 @@ class ContainmentTests(unittest.TestCase):
         self.source.write_bytes(BIBLIOGRAPHY)
 
     def test_default_reports_both_records_without_writing(self):
-        with patch.object(BibTeXValidator, "_fetch_concurrently", return_value={}):
-            status, stdout, stderr = run_cli(self.source, "--workers", "1")
+        status, stdout, stderr = run_cli(self.source, "--offline", "--workers", "1")
         self.assertEqual(status, 0, stderr)
         self.assertIn("Total entries: 2", stdout)
         self.assertEqual(self.source.read_bytes(), BIBLIOGRAPHY)
@@ -93,9 +67,7 @@ class ContainmentTests(unittest.TestCase):
 
     def test_report_prefix_is_resolved_before_collision_checks(self):
         with patch.object(BibTeXValidator, "validate_all") as validate:
-            status, _, stderr = run_cli(
-                self.source, "--report", str(self.directory / "paper.bib")
-            )
+            status, _, stderr = run_cli(self.source, "--report", str(self.directory / "paper.bib"))
         self.assertNotEqual(status, 0)
         self.assertIn("report", stderr.lower())
         validate.assert_not_called()
@@ -134,9 +106,10 @@ class ContainmentTests(unittest.TestCase):
                 with patch.object(BibTeXValidator, "validate_all") as validate:
                     status, _, stderr = run_cli(self.source, "--update", "--output", str(alias))
                 self.assertNotEqual(status, 0)
-                self.assertIn("output", stderr.lower())
+                self.assertRegex(stderr.lower(), r"output|unsafe input path.*link")
                 validate.assert_not_called()
                 self.assertEqual(self.source.read_bytes(), BIBLIOGRAPHY)
+                self.assertEqual(alias.read_bytes(), BIBLIOGRAPHY)
 
     def test_failed_worker_is_counted_in_input_order(self):
         def validate_entry(_validator, entry, **kwargs):
@@ -148,14 +121,13 @@ class ContainmentTests(unittest.TestCase):
             _, stdout, _ = run_cli(self.source, "--workers", "2")
         self.assertIn("Total entries: 2", stdout)
         self.assertLess(stdout.index("[paper]"), stdout.index("[site]"))
-        self.assertIn("test worker exception", stdout[stdout.index("[paper]"):])
+        self.assertIn("test worker exception", stdout[stdout.index("[paper]") :])
         self.assertEqual(self.source.read_bytes(), BIBLIOGRAPHY)
 
     def test_duplicate_keys_do_not_collapse_or_reorder_records(self):
         duplicate = b"@misc{paper, title={Different work}}\n"
         self.source.write_bytes(BIBLIOGRAPHY + duplicate)
-        with patch.object(BibTeXValidator, "_fetch_concurrently", return_value={}):
-            _, stdout, _ = run_cli(self.source, "--workers", "2")
+        _, stdout, _ = run_cli(self.source, "--offline", "--workers", "2")
         self.assertIn("Total entries: 3", stdout)
         self.assertEqual(stdout.count("[paper]"), 2)
         self.assertLess(stdout.index("[paper]"), stdout.index("[site]"))
@@ -170,18 +142,20 @@ class ContainmentTests(unittest.TestCase):
             ("/api/restore", {"entry_key": "paper", "field": "year"}),
         ):
             with self.subTest(path=path):
-                validator = BibTeXValidator(str(self.source))
+                validator = BibTeXValidator(str(self.source), offline=True)
                 result = ValidationResult(
                     entry_key="paper",
                     fields_conflict={"year": ("2025", "1980")},
                     original_values={"year": "2025"},
                 )
                 app = create_gui_app(validator, [result])
-                status, body = asyncio.run(request(app, "/api/entries"))
-                self.assertEqual(status, 200)
-                self.assertEqual(body["entries"][0]["key"], "paper")
-                with patch.object(BibTeXValidator, "_fetch_concurrently", return_value={}):
-                    asyncio.run(request(app, path, data))
+                with TestClient(app, base_url="http://127.0.0.1") as client:
+                    response = client.get("/api/entries")
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.json()["entries"][0]["key"], "paper")
+                    with patch.object(BibTeXValidator, "validate_entry") as validate:
+                        client.post(path, json=data)
+                    validate.assert_not_called()
                 self.assertEqual(self.source.read_bytes(), BIBLIOGRAPHY)
 
 
