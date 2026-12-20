@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BibTeX Validator &amp; Enricher</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: auto; max-width: 1280px; padding: 40px 16px; color: #09090b; font: 16px/1.5 Inter, system-ui, sans-serif; }
+h1 { margin: 0; font-size: 30px; letter-spacing: -.025em; }
+h2 { margin: 0; font-size: 18px; line-height: 1; }
+p { margin: 8px 0; }
+p, small, th, #statsContainer, details { color: #71717a; }
+[role=alert] { color: #b91c1c; white-space: pre-line; }
+[hidden] { display: none !important; }
+main { margin-top: 32px; }
+.card { border: 1px solid #e4e4e7; border-radius: 8px; box-shadow: 0 1px 2px #0000000d; }
+.flex { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.summary { padding: 16px 24px; gap: 20px; justify-content: space-between; }
+.summary small { display: block; text-transform: uppercase; font-size: 12px; font-weight: 600; }
+.summary strong { color: #374151; font-size: 18px; font-weight: 500; }
+#attentionPieChart { width: 40px; height: 40px; border-radius: 50%; }
+button, select { background: white; border: 1px solid #e4e4e7; border-radius: 6px; font: 500 14px/1.4 Inter, system-ui, sans-serif; padding: 8px 14px; }
+button, select, summary { cursor: pointer; }
+button:hover, tr:hover { background: #f4f4f580; }
+button.primary { color: #fafafa; background: #18181b; border-color: #18181b; }
+button.primary:hover { background: #303033; }
+button:disabled { cursor: default; opacity: .5; }
+.toolbar { margin: 24px 0 12px; gap: 16px; }
+nav { flex: 1 1 360px; max-width: 576px; min-width: 0; }
+nav button { width: 40px; height: 40px; padding: 0; font-size: 20px; }
+#entrySelect { flex: 1; height: 40px; min-width: 0; }
+#statsContainer, details, #match { font-size: 14px; }
+#match, details { margin: 8px 0; overflow-wrap: anywhere; }
+#comparison { margin-top: 16px; overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; text-align: center; }
+th, td { padding: 8px; font-weight: 500; }
+th { height: 40px; }
+tr + tr, tbody, tfoot { border-top: 1px solid #e4e4e7; }
+td:nth-child(2), td:nth-child(3) { width: 30%; min-width: 150px; font: 600 12px/1.5 "SF Mono", Monaco, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+td small { display: block; font: 400 12px/1.4 system-ui, sans-serif; margin-top: 4px; }
+td button, td select { margin: 2px; padding: 5px 8px; font-size: 12px; }
+td:last-child { min-width: 168px; }
+tfoot td:first-child { text-align: right; color: #4b5563; }
+tfoot { background: #f4f4f580; }
+.badge, td select { display: inline-block; border-radius: 16px; background: #f4f4f5; padding: 3px 10px; font-size: 12px; }
+.Review { color: #1d4ed8; background: #dbeafe; }
+.Conflict { color: #9a3412; background: #ffedd5; }
+.Different { color: #854d0e; background: #fef9c3; }
+.Identical, .Saved { color: #166534; background: #dcfce7; }
+#emptyState { text-align: center; margin: 80px auto; }
+</style>
+</head>
+<body>
+<h1>BibTeX Validator</h1>
+<p>Validate, enrich, and correct your BibTeX entries with ease.</p>
+<div id="error" role="alert"></div>
+<div id="loadingState" role="status">Loading entry details...</div>
+<main id="mainContent" hidden>
+    <section class="summary card flex">
+        <h2>Validation<br>Summary</h2>
+        <div class="flex">
+            <div id="attentionPieChart"></div>
+            <div><small>Need Attention</small><strong id="summaryAttention"></strong></div>
+        </div>
+        <button class="primary" id="btnAcceptAllGlobal">Accept All Entries</button>
+        <div><small>Reviews</small><strong id="summaryReviews"></strong></div>
+        <div><small>Conflicts</small><strong id="summaryConflicts"></strong></div>
+        <div><small>Differences</small><strong id="summaryDifferences"></strong></div>
+        <div><small>Identical</small><strong id="summaryIdentical"></strong></div>
+    </section>
+    <p id="issues" role="alert"></p>
+    <div class="toolbar flex">
+        <nav class="flex" aria-label="Entry navigation">
+            <button id="btnPrev" aria-label="Previous entry">‹</button>
+            <select id="entrySelect" aria-label="Entry"></select>
+            <button id="btnNext" aria-label="Next entry">›</button>
+        </nav>
+        <div id="statsContainer"></div>
+    </div>
+    <section id="detail" hidden>
+        <div id="match"></div>
+        <details><summary>Provider checks</summary><div id="evidence"></div></details>
+        <div id="comparison" class="card">
+            <table id="comparisonTable">
+                <thead><tr><th>Field</th><th>BibTeX Value</th><th>API Value</th><th>Source</th><th>Status</th><th>Actions</th></tr></thead>
+                <tbody id="comparisonBody"></tbody>
+                <tfoot id="comparisonFooter">
+                    <tr>
+                        <td colspan="5">Accept All fills only confirmed missing fields in this entry.</td>
+                        <td><button id="rejectAll">Reject All</button><button class="primary" id="acceptAll">Accept All</button></td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+    </section>
+</main>
+<p id="emptyState" hidden>No entry selected.</p>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const select = el('entrySelect');
+const groups = ['fields_updated', 'fields_conflict', 'fields_different', 'fields_identical'];
+const labels = ['Reviews', 'Conflicts', 'Differences', 'Identical'];
+const order = 'title author journal booktitle year volume number pages publisher doi url eprint eprinttype abstract entrytype'.split(' ');
+let busy = false;
+let blocked = false;
+
+function node(tag, text, className = '') {
+    const item = document.createElement(tag);
+    item.textContent = text;
+    item.className = className;
+    return item;
+}
+
+async function api(path, data) {
+    const response = await fetch('/api/' + path, data === undefined ? {cache: 'no-store'} : {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail || response.statusText);
+    return result;
+}
+
+async function run(action) {
+    if (busy) return;
+    busy = true;
+    el('mainContent').inert = true;
+    el('error').textContent = '';
+    el('loadingState').hidden = false;
+    try {
+        await action();
+    } catch (error) {
+        el('error').textContent = error.message;
+    } finally {
+        el('mainContent').inert = false;
+        el('loadingState').hidden = true;
+        busy = false;
+    }
+}
+
+function save(path, data) {
+    run(async () => {
+        const key = select.value;
+        await api(path, data);
+        await refresh(key);
+    });
+}
+
+function needsReview(entry) {
+    return entry.failed || !['confirmed', 'skipped'].includes(entry.status)
+        || groups.slice(0, 3).some(group => entry[group].length);
+}
+
+async function refresh(key) {
+    const {entries, issues} = await api('entries');
+    blocked = issues.length > 0;
+    el('issues').textContent = issues.join('\n');
+    el('mainContent').hidden = !entries.length && !blocked;
+    const count = entries.filter(needsReview).length;
+    const percent = Math.round(100 * count / (entries.length || 1));
+    el('attentionPieChart').style.background = 'conic-gradient(#f87171 ' + percent + '%, #e5e7eb 0)';
+    el('summaryAttention').textContent = count + '/' + entries.length + ' (' + percent + '%)';
+    groups.forEach((group, i) => {
+        el('summary' + labels[i]).textContent = entries.reduce((sum, e) => sum + e[group].length, 0);
+    });
+    el('btnAcceptAllGlobal').disabled = !entries.some(e => e.automatic.length);
+    entries.sort((a, b) => a.key.localeCompare(b.key));
+    select.replaceChildren(new Option('Select an entry...', ''));
+    for (const entry of entries) {
+        const marks = [];
+        if (entry.fields_updated.length) marks.push('+' + entry.fields_updated.length);
+        if (entry.fields_conflict.length) marks.push('!' + entry.fields_conflict.length);
+        if (entry.failed) marks.push('failed');
+        select.add(new Option(entry.key + (marks.length ? ' (' + marks.join(', ') + ')' : ''), entry.key));
+    }
+    if (key === undefined && entries.length) select.selectedIndex = 1;
+    else select.value = key || '';
+    if (!entries.length) el('emptyState').textContent = 'No entries found.';
+    await loadEntry();
+}
+
+function renderField(data, field) {
+    const row = el('comparisonBody').insertRow();
+    row.insertCell().textContent = field;
+    const local = row.insertCell(), candidate = row.insertCell(), source = row.insertCell();
+    const status = row.insertCell(), actions = row.insertCell();
+    function badge(label) {
+        status.replaceChildren(node('span', label, 'badge ' + label));
+    }
+    function button(label, action, primary = false) {
+        const control = node('button', label, primary ? 'primary' : '');
+        control.addEventListener('click', action);
+        actions.append(control);
+        return control;
+    }
+    const has = obj => Object.prototype.hasOwnProperty.call(obj, field);
+    if (!has(data.proposals)) {
+        const identical = has(data.fields_identical);
+        local.textContent = identical ? data.fields_identical[field] : data.fields_not_in_api[field];
+        candidate.textContent = identical ? local.textContent : '–';
+        if (has(data.field_sources)) source.textContent = data.field_sources[field];
+        badge(identical ? 'Identical' : 'Local');
+        actions.textContent = 'No action needed';
+        return;
+    }
+    const choices = data.proposals[field];
+    const saved = has(data.applied), rejected = data.rejected.includes(field);
+    const payload = {entry_key: data.entry_key};
+    let choice = choices.find(o => o.source === data.field_sources[field]) || choices[0];
+    let accept;
+    local.textContent = choice.original || '(empty)';
+    if (saved || rejected) {
+        badge(saved ? 'Saved' : 'Rejected');
+        button('Undo', () => save('restore', {...payload, field})).disabled = saved && blocked;
+    } else {
+        badge(has(data.fields_conflict) ? 'Conflict' : has(data.fields_different) ? 'Different' : 'Review');
+        button('Reject', () => save('save', {...payload, rejected_fields: [field]}));
+        accept = button('Accept', () => save('save', {
+            ...payload, accepted_fields: [field], selected_sources: {[field]: choice.source}
+        }), true);
+    }
+    function showChoice() {
+        candidate.replaceChildren(document.createTextNode(saved ? data.applied[field] : choice.value),
+                                  node('small', choice.reason));
+        if (accept) accept.disabled = blocked || !choice.selectable;
+    }
+    if (choices.length > 1 && !saved && !rejected) {
+        const menu = node('select', '');
+        menu.setAttribute('aria-label', 'Source for ' + field);
+        choices.forEach(o => menu.add(new Option(o.source, o.source)));
+        menu.addEventListener('change', () => {
+            choice = choices[menu.selectedIndex];
+            showChoice();
+        });
+        source.append(menu);
+    } else {
+        source.append(node('span', choice.source || '–', 'badge'));
+    }
+    showChoice();
+}
+
+async function loadEntry() {
+    el('btnPrev').disabled = select.selectedIndex <= 1;
+    el('btnNext').disabled = select.selectedIndex >= select.length - 1;
+    el('statsContainer').textContent = '';
+    el('detail').hidden = true;
+    el('emptyState').hidden = !!select.value;
+    if (!select.value) return;
+    const data = await api('entry/' + encodeURIComponent(select.value));
+    el('statsContainer').textContent = groups.map((g, i) =>
+        Object.keys(data[g]).length + ' ' + labels[i].toLowerCase()).join('  |  ');
+    el('match').replaceChildren(node('strong', data.status + ' '), document.createTextNode(data.reason));
+    data.messages.forEach(message => el('match').append(node('p', message)));
+    el('evidence').replaceChildren();
+    for (const [source, item] of Object.entries(data.evidence)) {
+        const info = node('p', [source, item.status, item.reason].filter(Boolean).join(' · '));
+        for (const [name, value] of Object.entries(data.all_sources_data[source] || {})) {
+            info.append(node('div', name + ' = ' + value));
+        }
+        el('evidence').append(info);
+    }
+    el('evidence').parentElement.hidden = !el('evidence').childElementCount;
+    el('comparisonBody').replaceChildren();
+    const pending = groups.slice(0, 3).flatMap(g => Object.keys(data[g]));
+    const fields = new Set([...Object.keys(data.proposals), ...Object.keys(data.fields_identical),
+                            ...Object.keys(data.fields_not_in_api)]);
+    const rank = f => order.includes(f) ? order.indexOf(f) : order.length;
+    [...fields].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b)).forEach(f => renderField(data, f));
+    el('comparisonFooter').hidden = !pending.length;
+    el('acceptAll').disabled = !data.automatic.length;
+    el('acceptAll').onclick = () => save('accept_all', {entry_key: data.entry_key});
+    el('rejectAll').onclick = () => save('save', {entry_key: data.entry_key, rejected_fields: pending});
+    el('detail').hidden = false;
+}
+
+el('btnAcceptAllGlobal').onclick = () => {
+    if (confirm('Fill confirmed missing fields across all entries? Conflicts will stay pending.')) {
+        save('accept_all_global', {});
+    }
+};
+function navigate(index) {
+    if (busy || select.length < 2) return;
+    select.selectedIndex = Math.min(select.length - 1, Math.max(0, index));
+    run(loadEntry);
+}
+select.onchange = () => run(loadEntry);
+el('btnPrev').onclick = () => navigate(select.selectedIndex - 1);
+el('btnNext').onclick = () => navigate(select.selectedIndex + 1);
+document.addEventListener('keydown', event => {
+    if (event.target.matches('input, textarea, select, [contenteditable]') ||
+        event.altKey || event.ctrlKey || event.metaKey) return;
+    const i = select.selectedIndex;
+    const targets = new Map([
+        ['ArrowLeft', i - 1], ['ArrowUp', i - 1], ['ArrowRight', i + 1], ['ArrowDown', i + 1],
+        ['Home', 1], ['End', select.length - 1], ['PageUp', i - 10], ['PageDown', i + 10], ['Escape', 0]
+    ]);
+    if (targets.has(event.key)) {
+        event.preventDefault();
+        navigate(event.key === 'Escape' ? 0 : Math.max(1, targets.get(event.key)));
+    }
+});
+run(() => refresh());
+</script>
+</body>
+</html>

@@ -376,7 +376,7 @@ button.sd-btn {
 .danger,
 .tip {
   border-radius: var(--radius);
-  border-left: 4px solid;
+  border: 1px solid hsl(var(--border));
   padding: 1rem;
   margin: 1rem 0;
   background-color: hsl(var(--muted) / 0.3);

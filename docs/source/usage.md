@@ -1,103 +1,80 @@
 # Usage
 
-The **BibTeX Validator** can be run in two modes: Command Line Interface (CLI) and Graphical User Interface (GUI).
+Run the validator on a UTF-8 BibTeX file. The examples assume `bibtex-validator` is on your path. In a uv project, use `uv run bibtex-validator`.
 
 ## Quick Start
 
-### 💻 CLI Mode
-
-Run in your terminal to validate a file quickly.
-
 ```bash
-uv run bibtex-validator references.bib
+bibtex-validator references.bib
+bibtex-validator references.bib --gui
 ```
 
-### 🖥️ GUI Mode
+The first command prints a text report and leaves the bibliography untouched. Both commands normally perform metadata lookups. See the [GUI guide](gui.md) for interactive review.
 
-Launch the visualization dashboard to review changes interactively.
+## Command-Line Options
 
-```bash
-uv run bibtex-validator references.bib --gui
-```
+| Option | Behavior |
+| --- | --- |
+| `bib_file` | Required input bibliography. |
+| `-h`, `--help` | Show help and exit. |
+| `-u`, `--update` | Fill eligible missing fields on confirmed matches. Without `--output`, write in place. |
+| `-o PATH`, `--output PATH` | Set the destination bibliography. Requires `--update` or `--gui`. |
+| `-r PATH`, `--report PATH` | Write the report to a file. The filename gains a `bibtex_` prefix unless it already has one. |
+| `-d SECONDS`, `--delay SECONDS` | Set the minimum interval between requests to the same provider. Use a finite, nonnegative value. Default 1.0. |
+| `--workers N` | Set the number of parallel entry workers. Use a positive integer. Default 30. |
+| `--no-progress` | Hide per-entry progress. |
+| `--gui` | Open a local browser review after validation. |
+| `--port N` | Set the local GUI port from 1 through 65535. Default 8010. |
+| `--offline` | Run local checks and mark every provider lookup as skipped. |
+| `--json` | Render the report as versioned JSON. |
+| `--strict` | Return distinct exit codes for findings and incomplete checks. |
+| `--citations AUX_OR_BCF` | Compare citekeys from one compiled LaTeX `.aux` or Biber `.bcf` file with this bibliography. |
 
-## Detailed Usage
+`--gui` is incompatible with `--update`, `--report`, `--json`, `--strict`, and `--citations`. It can be used with `--offline` for local review.
 
-::::{tab-set}
-
-:::{tab-item} CLI
-:sync: cli
-
-Run the validator from the command line for automation or quick checks.
-
-**Basic Syntax**
-
-```bash
-uv run bibtex-validator <bib_file> [options]
-```
-
-**Arguments**
-
-- `bib_file`: Path to the input BibTeX file (Required).
-- `--output`, `-o`: Path to the output file (Optional).
-- `--update`: Automatically update the BibTeX file with fetched data.
-- `--no-cache`: Force fresh data fetch (ignore cache).
-
-**Examples**
-
-Validate and print results:
+## Updating and Reporting
 
 ```bash
-uv run bibtex-validator references.bib
+bibtex-validator references.bib --update
+bibtex-validator references.bib --update --output references_enriched.bib
+bibtex-validator references.bib --report validation_report.txt
 ```
 
-Validate and update the file in-place:
+Updates apply after validation. Automatic updates fill eligible missing fields and leave populated fields for individual review. A separate destination is based on the input bibliography and can replace an existing copy, even if there are no eligible additions. If the input has no parsed entries, the validator refuses to replace a separate nonempty file.
+
+Validation refuses bibliography writes on duplicate keys, unparsed source, worker or provider failures, and stale file snapshots. Unparsed source includes likely entries missing their initial `@` and declarations starting after `%` on the same line, even when the opening brace or parenthesis appears on a later line. Classic BibTeX can read a percent-prefixed entry that Biber treats as a comment. Use distinct report and bibliography paths. Path checks use the effective report filename, including its prefix, and reject unsafe write targets such as symlinks and hard links.
+
+## Manuscript Checks and JSON
 
 ```bash
-uv run bibtex-validator references.bib --update
+bibtex-validator references.bib --offline --json --strict --citations manuscript.aux
+bibtex-validator references.bib --offline --json --citations manuscript.bcf --report validation.json
 ```
 
-:::
+Compile the manuscript first. The citation check reads explicit citekeys in the supplied artifact in first-citation order, including members of Biber entry sets. It compares them with the single supplied bibliography. Biber `.bcf` files and biblatex `.aux` records also resolve comma-separated aliases in the bibliography's `ids` fields. The report preserves the keys recorded in the artifact. Classic BibTeX `.aux` records match bibliography entry keys. Cited keys from other bibliographies can appear undefined. The check records a wildcard such as `\nocite{*}` and checks any explicit keys. It reads only the supplied file, so keys recorded exclusively in included `.aux` files are outside its coverage.
 
-:::{tab-item} GUI
-:sync: gui
+With `--json`, the report has `schema_version: 1` and includes a summary, source issues, entries in input order, provider evidence, proposals, applied fields, and a citation result if requested. It also includes `has_findings` and `incomplete`. Progress and diagnostics go to standard error. The report goes to standard output or, with `--report`, to the prefixed file. The second example writes `bibtex_validation.json`.
 
-The **GUI** is the recommended way to interactively review changes and resolve conflicts.
+### Exit Codes
 
-**Launch Command**
+| Code | Meaning |
+| --- | --- |
+| 0 | Normal completion. In default mode, read-only findings and reported incomplete validation can still return 0. |
+| 1 | Operational error, such as an unreadable bibliography or a refused save. |
+| 2 | Invalid arguments or unsafe destination options. |
+| 3 | Strict mode found actionable issues, such as lint errors, conflicting metadata, or undefined citations. |
+| 4 | Strict mode encountered an incomplete check, such as a provider or worker failure, source issue, or unreadable citation artifact. Takes precedence over 3. |
 
-```bash
-uv run bibtex-validator references.bib --gui
-```
+Skipped lookups in offline mode are intentional and do not make the check incomplete. `--strict` changes the exit status. Use it without `--update` when the command is intended only as a check.
 
-**Key Features**
-
-- **Validation Table**: Color-coded rows (Green = Valid, Red = Issues).
-- **Diff View**: Side-by-side comparison of local vs. fetched data.
-- **Interactive Badges**: Click badges to toggle sources for specific fields.
-- **Bulk Actions**:
-  - <span class="badge badge-status-accepted">Accept All</span>: Apply all suggested changes.
-  - <span class="badge badge-status-rejected">Reject All</span>: Discard all changes.
-
-:::
-
-:::{tab-item} Python
-:sync: python
-
-You can import the validator class into your own Python scripts.
+## Python
 
 ```python
 from validate_bibtex import BibTeXValidator
 
-# Initialize
-validator = BibTeXValidator(
-    bib_file="references.bib",
-    output_file="references_updated.bib"
-)
-
-# Run validation
-validator.validate_file()
+validator = BibTeXValidator(bib_file="references.bib", offline=True)
+results = validator.validate_all(show_progress=False)
+print(validator.generate_report())
 ```
 
-:::
-
-::::
+See the [API reference](api.rst) for result types and save methods.

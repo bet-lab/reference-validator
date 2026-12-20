@@ -1,74 +1,47 @@
 # Installation
 
-You can install **BibTeX Validator** either to use it in your existing workflow (e.g., for a LaTeX project) or to contribute to its development.
+Install BibTeX Validator as a standalone command or add it to the Python environment you use for your manuscript. The package declares Python 3.8 or later and uses the 1.x series of `bibtexparser`. The development and documentation workflows run on Python 3.11.
 
 ## For Users (Integration)
 
-If you just want to run the tool to validate your references, you don't need to clone the full repository. You can use `uv` or `pip` to install it directly.
+### Using `uv tool`
 
-### Option 1: Using `uv tool` (Recommended)
-
-This is the easiest way to run the tool without manually managing virtual environments.
-
-**One-off execution:**
-Run the tool directly from the git repository:
+Run the command once with [uv](https://github.com/astral-sh/uv).
 
 ```bash
-uv tool run git+https://github.com/bet-lab/reference-validator.git bibtex-validator references.bib --gui
+uv tool run --from git+https://github.com/bet-lab/reference-validator.git bibtex-validator references.bib --gui
 ```
 
-**Install as a tool:**
-Make the command available globally on your system:
+Install the command for repeated use.
 
 ```bash
 uv tool install git+https://github.com/bet-lab/reference-validator.git
 bibtex-validator references.bib --gui
 ```
 
-### Option 2: Installing in an Existing Environment
+### Installing in an Existing Environment
 
-If you have an existing Python environment (e.g., for a specific project), you can install the package into it.
-
-**Using uv:**
+For a project managed by uv, add the dependency and run the command inside the project.
 
 ```bash
 uv add git+https://github.com/bet-lab/reference-validator.git
+uv run bibtex-validator references.bib
 ```
 
-**Using pip:**
+To install into an active Python environment with pip, run the following.
 
 ```bash
-pip install git+https://github.com/bet-lab/reference-validator.git
+python -m pip install git+https://github.com/bet-lab/reference-validator.git
+bibtex-validator references.bib
 ```
-
----
 
 ## For Developers (Contribution)
 
-If you want to modify the code or contribute to the project, follow these steps.
+```bash
+git clone https://github.com/bet-lab/reference-validator.git
+cd reference-validator
+uv sync --locked
+uv run bibtex-validator references_test.bib --gui
+```
 
-### Prerequisites
-
-- [uv](https://github.com/astral-sh/uv) installed on your system.
-- Python 3.8 or higher.
-
-### Setup
-
-1.  **Clone the repository**:
-
-    ```bash
-    git clone https://github.com/bet-lab/reference-validator.git
-    cd reference-validator
-    ```
-
-2.  **Sync dependencies**:
-    Run `uv sync` to create a virtual environment and verify lockfile.
-
-    ```bash
-    uv sync
-    ```
-
-3.  **Run the tool**:
-    ```bash
-    uv run bibtex-validator references.bib --gui
-    ```
+See the [usage guide](usage.md) for command-line and Python examples.

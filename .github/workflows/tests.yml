@@ -1,0 +1,65 @@
+name: Test reference validator
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.11'
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a # v4
+
+      - name: Install locked test dependencies
+        run: uv sync --locked
+
+      - name: Install pdfLaTeX and Biber
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends biber texlive-bibtex-extra texlive-latex-base texlive-latex-recommended
+
+      - name: Run the offline regression suite and compile the manuscript fixture
+        run: |
+          sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" \
+            env "HOME=$HOME" REFERENCE_VALIDATOR_REQUIRE_TEX=1 \
+            "$PWD/.venv/bin/python" -m unittest discover -s tests
+
+      - name: Build and install the wheel in a clean environment
+        run: |
+          uv build --wheel --out-dir "$RUNNER_TEMP/wheel"
+          uv venv "$RUNNER_TEMP/wheel-env"
+          uv export --quiet --locked --no-dev --no-emit-project \
+            --output-file "$RUNNER_TEMP/runtime-requirements.txt"
+          uv pip sync --python "$RUNNER_TEMP/wheel-env/bin/python" "$RUNNER_TEMP/runtime-requirements.txt"
+          uv pip install --no-deps --python "$RUNNER_TEMP/wheel-env/bin/python" "$RUNNER_TEMP"/wheel/*.whl
+
+      - name: Exercise the installed command and Python entry points
+        working-directory: ${{ runner.temp }}
+        run: |
+          printf '%s\n' '@article{paper, title={A paper}, author={Lee, J.}, journal={AI}, year={2025}}' > wheel-smoke.bib
+          sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" \
+            "$RUNNER_TEMP/wheel-env/bin/bibtex-validator" wheel-smoke.bib --offline --workers 1
+          sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" \
+            "$RUNNER_TEMP/wheel-env/bin/python" -m validate_bibtex wheel-smoke.bib --offline --workers 1
+          "$RUNNER_TEMP/wheel-env/bin/python" - <<'PY'
+          from pathlib import Path
+          from reference_validator import gui
+          from validate_bibtex import BibEntry, BibTeXValidator, LintMessage, ValidationResult, create_gui_app, main
+
+          assert create_gui_app is gui.create_gui_app
+          assert Path(gui.__file__).with_name("review.html").is_file()
+          PY
