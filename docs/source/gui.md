@@ -21,11 +21,11 @@ Select a reference to inspect its local diagnostics, match rationale, field prop
 | Filter | Shows |
 | --- | --- |
 | **All** | Every entry matching the search. |
-| **Needs attention** | Entries that need review, including local errors, failed checks, and pending proposals. |
+| **Needs attention** | Entries with local errors, duplicate citekeys, failed checks, or pending proposals, and entries whose match is not confirmed, such as an identity mismatch or a match that needs review. An offline review skips matching, so the skipped match alone does not count. |
 | **Errors** | Entries with local errors or failed checks. |
-| **Conflicts** | Entries whose populated fields differ from provider metadata, including minor differences. |
+| **Conflicts** | Entries with pending proposals that would change a populated field, including minor differences from provider metadata. Saving or rejecting the proposal removes the entry. |
 | **Fills** | Entries with proposed values for missing fields, including fields where providers disagree and you choose a value individually. |
-| **Verified** | Confirmed matches with no outstanding findings that need attention. |
+| **Verified** | Confirmed matches that need no attention. Local warnings, such as a missing recommended field, can remain. |
 | **Queued** | Entries with unsaved fills. |
 | **Deferred** | Entries marked for later review. |
 
@@ -48,13 +48,13 @@ On a narrow screen, choose **Checks** in the header to open submission checks. T
 
 Compile the manuscript, then pass its `.aux` or `.bcf` file with `--citations`. Open the submission check to review bibliography errors, DOI status, duplicate citekeys, and citation findings together. A missing citekey appears in the supplied file and has no match in this bibliography. A wildcard such as `\nocite{*}` includes the whole bibliography while the review still checks explicit keys.
 
-Biber `.bcf` and biblatex `.aux` records resolve aliases in the bibliography's `ids` fields. If a cited alias belongs to several entries, the review names the entries and still reports independently missing citekeys. Alias ambiguity locks edits and prevents a citation coverage result. Keep the alias on the intended entry only, then recompile the manuscript and reopen the review.
+A cited key that matches an entry's citekey resolves to that entry. Biber `.bcf` and biblatex `.aux` records resolve other keys through aliases in the bibliography's `ids` fields. If a cited alias belongs to several entries, the review names the entries and still reports independently missing citekeys. Alias ambiguity locks edits and prevents a citation coverage result. Keep the alias on the intended entry only, then recompile the manuscript and reopen the review.
 
 The check reads one citation file against one bibliography. Check whether a missing citekey is present in another `.bib` file used by the manuscript. Before removing an entry absent from the supplied file, check included `.aux` files and other documents that use the same bibliography. An unreadable or malformed citation file locks edits. The submission check never deletes entries. [Command-line citation check](usage.md#manuscript-checks-and-json)
 
 ## Resuming a Draft
 
-Choose **Review later** to mark a reference and find it again under **Deferred**. Drafts can save queued fills, rejections, and deferrals when the browser provides local storage and Web Locks. If draft saving is unavailable, keep the tab open to retain your current choices. Saving is also unavailable when the draft for a review exceeds 262,144 characters, which only a very large review reaches. To resume a saved draft, reopen the review in the same browser profile and at the same local address and port. The input and destination paths and contents, and the online or offline mode, must match. Wait for validation and choose **Resume**. Only choices that still match the current review are restored.
+Choose **Review later** to mark a reference and find it again under **Deferred**. Drafts save queued fills, rejections, and deferrals in the browser's local storage. Saving or clearing a draft also needs Web Locks, which keep tabs from overwriting each other's choices. If draft saving is unavailable, keep the tab open to retain your current choices. Saving is also unavailable when the serialized draft exceeds 262,144 UTF-16 code units, which only a very large review reaches. To resume a saved draft, reopen the review in the same browser profile and at the same local address and port. The input and destination paths and contents, and the online or offline mode, must match. Wait for validation and choose **Resume**. Only choices that still match the current review are restored. Reading a saved draft needs only local storage, so **Resume** works without Web Locks, but the tab then keeps later choices in memory only.
 
 Resuming a draft restores review decisions. A separate save confirmation is required to write the bibliography. If **Discard** cannot clear the saved draft, the copy remains in the browser and the current tab continues without resuming it. Drafts expire after 30 days, and the browser keeps up to eight recent drafts per address and port. Select the output filename in the header to open **File and draft settings**, then choose **Clear saved draft** to remove the browser copy for this review. Your current choices and bibliography stay unchanged.
 

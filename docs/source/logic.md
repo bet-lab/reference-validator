@@ -57,7 +57,7 @@ A proposal records the field, original value, candidate value, provider, and mat
 
 Automatic edits fill missing fields with a single candidate value. Conflicting candidate values and eligible changes to populated fields require an individual choice.
 
-Provider evidence keeps each provider's text, except that DOIs are normalized, page ranges use `--`, and surrounding whitespace is removed. In publication text proposals, the validator escapes `&`, `%`, `#`, `$`, and `_` once for LaTeX. For example, both `Energy & Buildings` and `Energy \& Buildings` yield `Energy \& Buildings`. This conversion leaves local text, DOIs, URLs, and eprint fields alone.
+Provider evidence holds each provider's record mapped to BibTeX fields. The validator joins a Crossref subtitle to the title, writes authors as a BibTeX name list, normalizes DOIs, writes numeric page ranges with `--`, and removes surrounding whitespace. It drops the DOI and journal from arXiv records because they describe the later published version. Other text keeps the provider's wording. In publication text proposals, the validator escapes `&`, `%`, `#`, `$`, and `_` once for LaTeX. For example, both `Energy & Buildings` and `Energy \& Buildings` yield `Energy \& Buildings`. This conversion leaves local text, DOIs, URLs, and eprint fields alone.
 
 The validator skips a publication field if any confirmed source supplies ambiguous text for it. This includes TeX commands, braces, angle brackets, HTML entities, carets, tildes, ASCII control characters, and multiple unescaped dollar signs that could delimit math. Check the evidence and enter such values by hand.
 

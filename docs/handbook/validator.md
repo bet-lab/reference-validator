@@ -20,7 +20,7 @@ The [provider layer](../../reference_validator/providers.py) records found, abse
 
 The default CLI invocation reports without writing the bibliography. The report writer applies the historical `bibtex_` filename prefix before checking for collisions. JSON is versioned and keeps progress and diagnostics on standard error. Strict mode uses the report's findings and incomplete classifications.
 
-The browser's submission check combines citation findings with local errors, DOI status, and duplicate citekeys. Citation checks compare keys in one supplied file with the input bibliography. Included `.aux` files and other bibliographies are outside that scope. In the browser, alias ambiguity blocks edits and suppresses coverage results while preserving independently unresolved keys. The CLI check keeps no alias owners, so it counts an ambiguous alias as defined. A read or parse error blocks edits and yields no citation findings beyond the error. [Citation checks](../../reference_validator/citations.py)
+The browser's submission check combines citation findings with local errors, DOI status, and duplicate citekeys. Citation checks compare keys in one supplied file with the input bibliography. Included `.aux` files and other bibliographies are outside that scope. A cited key that matches an entry's citekey resolves to it; aliases in `ids` fields and ambiguity detection apply only to other keys. In the browser, alias ambiguity blocks edits and suppresses coverage results while preserving independently unresolved keys. The CLI check keeps no alias owners, so it counts an ambiguous alias as defined. A read or parse error blocks edits and yields no citation findings beyond the error. [Citation checks](../../reference_validator/citations.py)
 
 The CLI's [live review](../../reference_validator/live.py) serves local diagnostics on loopback while metadata lookups run in the background. Interim results stay in source order and are read-only. Offline review skips all provider calls. The [review API](../../reference_validator/gui.py) exposes source locations for duplicates, provider outcomes, and validation progress. A retry reruns worker or provider failures and retains completed results.
 
@@ -30,7 +30,7 @@ CLI updates, GUI saves, and restores use the same writer. It checks input and de
 
 The draft store uses an opaque review identity derived from source and destination paths and contents and validation mode. With browser storage and Web Locks available, a lock serializes draft decisions and review edits across tabs on the same origin. A bounded history records opaque review identities and a sequence number for acknowledged edits. This lets tabs detect a stale review when its revision advances, even if the destination bytes are identical.
 
-Draft recovery depends on browser storage and Web Locks. If either is unavailable, the active tab can continue in memory. Resuming requires an explicit action and rechecks eligibility and proposal identity. File writes still require separate confirmation. [Draft store](../../frontend/src/drafts.ts)
+Reading a draft needs only browser storage, so a tab without Web Locks can still resume one into memory. Writing or clearing a draft needs both. If either is unavailable, the active tab continues in memory. A draft whose serialized form exceeds 262,144 UTF-16 code units is not saved. Resuming requires an explicit action and rechecks eligibility and proposal identity. File writes still require separate confirmation. [Draft store](../../frontend/src/drafts.ts)
 
 ## Verification
 

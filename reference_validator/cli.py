@@ -107,7 +107,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     The report goes to stdout or the report file, so JSON stdout stays report-only.
     Progress and diagnostics go to stderr, including a refused update and an
-    unreadable or malformed citation file.
+    unreadable or malformed citation file. With ``--gui`` the browser review shows
+    citation errors instead, and the status is the server's.
     """
     parser = _parser()
     try:

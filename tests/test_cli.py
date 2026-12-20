@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from reference_validator.citations import check_citations
 from reference_validator.cli import main
 from reference_validator.matching import Decision, Evidence, Proposal
 from reference_validator.validator import BibTeXValidator, ValidationResult
@@ -109,9 +110,16 @@ class CliTests(unittest.TestCase):
                     self.assertEqual(errors, [f"Error: Citation check incomplete: {error}"])
 
     def test_citation_error_is_explained_when_the_report_write_fails(self):
-        """Keep the citation diagnostic when the report file cannot be replaced."""
+        """Keep every diagnostic when the report write fails after a refused update.
+
+        The destination bibliography and the externally edited report stay as they were.
+        """
         artifact = self.directory / "paper.aux"
         artifact.write_text("\\citation{unfinished\n")
+        expected = check_citations(artifact, ["paper"]).error
+        self.assertTrue(expected)
+        destination = self.directory / "updated.bib"
+        destination.write_bytes(b"% keep me\n")
         report = self.directory / "bibtex_report.txt"
         report.write_bytes(b"original report")
         validate_all = BibTeXValidator.validate_all
@@ -123,12 +131,30 @@ class CliTests(unittest.TestCase):
 
         with patch.object(BibTeXValidator, "validate_all", edit_then_validate):
             code, _, stderr = self.run_cli(
-                "--offline", "--no-progress", "--citations", artifact, "--report", report
+                "--offline",
+                "--no-progress",
+                "--citations",
+                artifact,
+                "--report",
+                report,
+                "--update",
+                "--output",
+                destination,
             )
         self.assertEqual(code, 1)
-        self.assertIn("Error: Citation check incomplete: Malformed", stderr)
-        self.assertIn("changed since", stderr)
+        errors = [line for line in stderr.splitlines() if line.startswith("Error:")]
+        self.assertEqual(
+            errors[:2],
+            [
+                "Error: Bibliography update refused because validation is incomplete.",
+                f"Error: Citation check incomplete: {expected}",
+            ],
+        )
+        self.assertEqual(len(errors), 3)
+        self.assertIn("changed since", errors[2])
         self.assertEqual(report.read_bytes(), b"external edit")
+        self.assertEqual(destination.read_bytes(), b"% keep me\n")
+        self.assertEqual(self.source.read_bytes(), _BIB)
 
     def test_strict_flags_a_missing_field_with_conflicting_candidates(self):
         """Treat a proposal that requires a choice as actionable in strict mode."""
