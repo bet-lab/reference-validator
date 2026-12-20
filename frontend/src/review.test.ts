@@ -7,6 +7,7 @@ import { type Entry, type Proposal, responses } from "./api.ts";
 import {
   availableFills,
   badge,
+  detailRequest,
   fieldId,
   filters,
   mergeRows,
@@ -121,4 +122,48 @@ test("malformed receipts never acknowledge pending changes", async () => {
       else assert.ok(parsed.issues.length);
     }),
   );
+});
+
+test("preview details supply their own heading, match and field groups between list updates", () => {
+  const result = safeParse(responses.entry, {
+    ...row("paper", { title: "Latest paper", line: 17, status: "confirmed" }),
+    entry_key: "paper",
+    revision: "preview-2",
+    reason: "Identifier and title agree",
+    fields_conflict: { journal: { bibtex: "Local", api: "New" } },
+    fields_different: {},
+    proposals: {},
+    applied: {},
+    rejected: [],
+    fields_identical: {},
+    fields_not_in_api: {},
+    field_sources: {},
+    evidence: {},
+    all_sources_data: {},
+    messages: [],
+    lint_messages: [],
+  });
+  assert.ok(result.success);
+  assert.equal(result.output.status, "confirmed");
+  assert.equal(result.output.title, "Latest paper");
+  assert.equal(result.output.line, 17);
+  assert.deepEqual(result.output.fields_conflict, { journal: { bibtex: "Local", api: "New" } });
+});
+
+test("navigation waits for an edit receipt and accepts only the resulting revision", () => {
+  assert.equal(detailRequest("other", "before", true), undefined);
+  const after = detailRequest("other", "receipt", false);
+  assert.ok(after);
+  assert.equal(after.key, "other");
+  assert.equal(after.accepts("receipt"), true);
+  assert.equal(after.accepts("other-tab"), false);
+});
+
+test("preview details can advance during validation, but the final review cannot drift", () => {
+  const preview = detailRequest("paper", undefined, false);
+  assert.ok(preview);
+  assert.equal(preview.accepts("preview-2"), true);
+  const final = detailRequest("paper", "final", false);
+  assert.ok(final);
+  assert.equal(final.accepts("preview-2"), false);
 });

@@ -14,7 +14,9 @@ The default address is `http://127.0.0.1:8010/`. Use `--port` to choose another 
 
 ## Reviewing References
 
-Search by citekey, author, title, year, or DOI. The list keeps references in bibliography order. Select a reference to inspect its local diagnostics, match rationale, field proposals, and provider evidence. A local error, a failed provider check, and a provider search that found no record are distinct outcomes.
+Search by citekey, author, title, year, or DOI. The list keeps references in bibliography order. **Original line** gives the entry's position in the input file when you opened the review. Inserting fields can move later entries in the saved file.
+
+Select a reference to inspect its local diagnostics, match rationale, field proposals, and provider evidence. A local error, a failed provider check, and a provider search that found no record are distinct outcomes.
 
 | Filter | Shows |
 | --- | --- |

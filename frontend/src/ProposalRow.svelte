@@ -1,12 +1,11 @@
 <script lang="ts">
   /** A proposed edit keeps its original value and exact source visible through save and restore. */
-  import type { Entry, Detail, Proposal, Command } from "./api.ts";
+  import type { Detail, Proposal, Command } from "./api.ts";
   import type { Fill } from "./review.ts";
 
-  let { field, options, entry, detail, locked, busy, edit, stage, undo, queued, fill, selection, choose }: {
+  let { field, options, detail, locked, busy, edit, stage, undo, queued, fill, selection, choose }: {
     field: string;
     options: Proposal[];
-    entry: Entry;
     detail: Detail;
     locked: boolean;
     busy: boolean;
@@ -26,8 +25,8 @@
   const explanation = $derived(choice?.reason.startsWith(`${detail.reason}. `)
     ? choice.reason.slice(detail.reason.length + 2)
     : choice?.reason);
-  const conflict = $derived(entry.fields_conflict.includes(field) || !!choice?.original);
-  const manual = $derived(!choice?.automatic || conflict || entry.fields_different.includes(field));
+  const conflict = $derived(Object.hasOwn(detail.fields_conflict, field) || !!choice?.original);
+  const manual = $derived(!choice?.automatic || conflict || Object.hasOwn(detail.fields_different, field));
 </script>
 
 {#if choice}
@@ -38,7 +37,7 @@
       {:else if rejected}<span class="label">Rejected</span>
       {:else if queued}<span class="label teal">Queued</span>
       {:else if conflict}<span class="label amber">Conflict</span>
-      {:else if entry.fields_different.includes(field)}<span class="label amber">Different</span>
+      {:else if Object.hasOwn(detail.fields_different, field)}<span class="label amber">Different</span>
       {:else if manual}<span class="label amber">Review</span>
       {:else}<span class="label blue">Fill</span>{/if}
     </div>
@@ -68,12 +67,12 @@
         <button type="button" disabled={busy} onclick={() => undo(queued)}>Undo</button>
       {:else if saved || rejected}
         <button type="button" disabled={locked} title={saved ? "Restore original value in file" : "Undo rejection"}
-          onclick={() => edit({ entry_key: entry.key, field }, `Restored ${entry.key} · ${field}.`)}>Undo</button>
+          onclick={() => edit({ entry_key: detail.entry_key, field }, `Restored ${detail.entry_key} · ${field}.`)}>Undo</button>
       {:else}
-        <button type="button" disabled={locked} onclick={() => edit({ entry_key: entry.key, rejected_fields: [field] }, `Rejected ${entry.key} · ${field}.`)}>Reject</button>
+        <button type="button" disabled={locked} onclick={() => edit({ entry_key: detail.entry_key, rejected_fields: [field] }, `Rejected ${detail.entry_key} · ${field}.`)}>Reject</button>
         {#if manual}
           <button type="button" class="primary" disabled={locked || !choice.selectable || !choice.source}
-            onclick={() => edit({ entry_key: entry.key, accepted_fields: [field], selected_sources: { [field]: choice.source } }, `Saved ${entry.key} · ${field}.`)}>
+            onclick={() => edit({ entry_key: detail.entry_key, accepted_fields: [field], selected_sources: { [field]: choice.source } }, `Saved ${detail.entry_key} · ${field}.`)}>
             Save
           </button>
         {:else}

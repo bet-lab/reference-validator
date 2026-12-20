@@ -8,6 +8,22 @@ export interface Fill {
   source: string;
 }
 
+/**
+ * Pause detail reads while an edit may have advanced the server ahead of its receipt.
+ * Previews have no fixed revision. A completed review always requires its exact revision.
+ */
+export function detailRequest(
+  key: string | undefined,
+  finalRevision: string | undefined,
+  busy: boolean,
+) {
+  if (busy || !key) return;
+  return {
+    key,
+    accepts: (revision: string) => finalRevision === undefined || revision === finalRevision,
+  };
+}
+
 /** Count references in each category independently of the active filter. */
 export const filters = {
   All: () => true,

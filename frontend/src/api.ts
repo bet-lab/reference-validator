@@ -6,16 +6,19 @@ const name = v.pipe(v.string(), v.nonEmpty());
 const strings = v.array(v.string());
 const values = v.record(v.string(), v.string());
 const progress = v.object({ running: v.boolean(), completed: count, total: count });
-const summary = v.object({
-  key: v.string(),
+const heading = {
   line: v.nullable(count),
   title: v.string(),
   author: v.string(),
   year: v.string(),
-  doi: v.string(),
   status: name,
-  failed: v.boolean(),
   checking: v.boolean(),
+};
+const summary = v.object({
+  ...heading,
+  key: v.string(),
+  doi: v.string(),
+  failed: v.boolean(),
   attention: v.boolean(),
   errors: count,
   warnings: count,
@@ -53,6 +56,9 @@ export const responses = {
     revision: name,
   }),
   entry: v.object({
+    ...heading,
+    fields_conflict: v.record(v.string(), values),
+    fields_different: v.record(v.string(), values),
     entry_key: v.string(),
     revision: name,
     reason: v.string(),

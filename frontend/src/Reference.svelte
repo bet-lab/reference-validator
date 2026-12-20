@@ -1,17 +1,16 @@
 <script lang="ts">
-  /** Evidence and field-level controls for the selected source entry. */
+  /** Evidence and field-level controls for the selected source detail. */
   import type { SvelteMap } from "svelte/reactivity";
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import CircleCheck from "@lucide/svelte/icons/circle-check";
   import CircleMinus from "@lucide/svelte/icons/circle-minus";
   import ListPlus from "@lucide/svelte/icons/list-plus";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
-  import type { Entry, Command, Detail, Proposal } from "./api.ts";
+  import type { Command, Detail, Proposal } from "./api.ts";
   import { fieldId, type Fill } from "./review.ts";
   import ProposalRow from "./ProposalRow.svelte";
 
-  let { entry, detail, locked, here, queue, selected, stage, undo, edit, busy }: {
-    entry: Entry;
+  let { detail, locked, here, queue, selected, stage, undo, edit, busy }: {
     detail: Detail;
     locked: boolean;
     here: Fill[];
@@ -23,7 +22,7 @@
     busy: boolean;
   } = $props();
 
-  const queued = $derived(queue.filter((item) => item.entry_key === entry.key));
+  const queued = $derived(queue.filter((item) => item.entry_key === detail.entry_key));
   const proposals = $derived(Object.entries(detail.proposals));
   const pending = $derived(proposals.map(([field]) => field).filter((field) =>
     !Object.hasOwn(detail.applied, field) && !detail.rejected.includes(field) && !queued.some((q) => q.field === field),
@@ -34,19 +33,19 @@
   const evidence = $derived(Object.entries(detail.evidence));
   const identical = $derived(Object.entries(detail.fields_identical));
   const local = $derived(Object.entries(detail.fields_not_in_api));
-  const confirmed = $derived(entry.status === "confirmed");
-  const skipped = $derived(entry.status === "skipped" || entry.checking);
+  const confirmed = $derived(detail.status === "confirmed");
+  const skipped = $derived(detail.status === "skipped" || detail.checking);
 </script>
 
 <article>
   <div class="meta">
-    <code>{entry.key}</code>
-    {#if entry.line}<span>Line {entry.line}</span>{/if}
+    <code>{detail.entry_key}</code>
+    {#if detail.line}<span>Original line {detail.line}</span>{/if}
   </div>
-  <h1>{entry.title || "Untitled reference"}</h1>
+  <h1>{detail.title || "Untitled reference"}</h1>
   <p class="byline">
-    {entry.author || "Unknown author"}
-    {#if entry.year}<span> · {entry.year}</span>{/if}
+    {detail.author || "Unknown author"}
+    {#if detail.year}<span> · {detail.year}</span>{/if}
   </p>
 
   <section id="checks" aria-label="Validation results">
@@ -55,9 +54,11 @@
       {:else if skipped}<CircleMinus size={17}/>
       {:else}<CircleAlert class="amber" size={17}/>{/if}
       <div>
-        <strong class={{ teal: confirmed, amber: !skipped && !confirmed }}>
-          {confirmed ? "Match confirmed" : entry.status === "skipped" ? "Lookup skipped" : entry.status}
-        </strong>
+        {#if !detail.checking}
+          <strong class={{ teal: confirmed, amber: !skipped && !confirmed }}>
+            {confirmed ? "Match confirmed" : detail.status === "skipped" ? "Lookup skipped" : detail.status}
+          </strong>
+        {/if}
         {detail.reason}
       </div>
     </div>
@@ -98,7 +99,7 @@
       <h2 id="comparison-title">Field comparison <span>{proposals.length + identical.length + local.length}</span></h2>
       {#if pending.length}
         <div class="actions">
-          <button type="button" disabled={locked} onclick={() => edit({ entry_key: entry.key, rejected_fields: pending }, `Rejected pending suggestions for ${entry.key}.`)}>Reject remaining</button>
+          <button type="button" disabled={locked} onclick={() => edit({ entry_key: detail.entry_key, rejected_fields: pending }, `Rejected pending suggestions for ${detail.entry_key}.`)}>Reject remaining</button>
           <button type="button" id="stage-entry" disabled={locked || !here.length} onclick={() => stage(here)}>
             <ListPlus size={16}/> Queue fills <span class="number">{here.length}</span>
           </button>
@@ -112,8 +113,8 @@
           <span>Field</span><span>Original BibTeX</span><span>Proposal &amp; source</span><span>Decision</span>
         </div>
         {#each proposals as [field, options]}
-          {const id = $derived(fieldId(entry.key, field))}
-          <ProposalRow {field} {options} {entry} {detail} {locked} {busy} {edit} {stage} {undo}
+          {const id = $derived(fieldId(detail.entry_key, field))}
+          <ProposalRow {field} {options} {detail} {locked} {busy} {edit} {stage} {undo}
             queued={queued.find((item) => item.field === field)}
             fill={here.find((item) => item.field === field)}
             selection={selected.get(id)} choose={(choice) => selected.set(id, choice)}/>

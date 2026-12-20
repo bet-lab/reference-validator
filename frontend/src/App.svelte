@@ -13,7 +13,7 @@
   import Save from "@lucide/svelte/icons/save";
   import X from "@lucide/svelte/icons/x";
   import { readEntry, readProgress, readReview, submit, type Command, type Detail, type Proposal, type Review } from "./api.ts";
-  import { availableFills, fieldId, filters, mergeRows, nextAttention, search, type Fill, type Filter } from "./review.ts";
+  import { availableFills, detailRequest, fieldId, filters, mergeRows, nextAttention, search, type Fill, type Filter } from "./review.ts";
   import Library from "./Library.svelte";
   import Reference from "./Reference.svelte";
 
@@ -48,6 +48,8 @@
   const position = $derived(Math.max(0, results.findIndex((e) => e.key === activeKey && e.line === activeLine)));
   const current = $derived(results[position]);
   const currentKey = $derived(current?.key);
+  const currentChecking = $derived(current?.checking);
+  const finalRevision = $derived(review?.progress.running ? undefined : review?.revision);
   const nextReview = $derived(nextAttention(results, position));
   const locked = $derived(!review || review.progress.running || !!review.issues.length || busy || stale);
   const fills = $derived(availableFills(all, selected, queuedFields));
@@ -87,19 +89,17 @@
   let retry = $state<() => Promise<void>>();
 
   $effect(() => {
-    const key = currentKey;
-    const snapshot = review;
+    // Fetch again when this entry finishes checking, not on unrelated preview updates.
+    currentChecking;
     reloadEntry;
+    const request = detailRequest(currentKey, finalRevision, busy);
     entryError = "";
-    if (!key || !snapshot) return;
+    if (!request) return;
     const controller = new AbortController();
-    readEntry(key, controller.signal).then((entry) => {
-      if (controller.signal.aborted) return;
-      if (entry.revision !== snapshot.revision) {
-        if (!snapshot.progress.running) stale = true;
-        return;
-      }
-      detail = entry;
+    readEntry(request.key, controller.signal).then((entry) => {
+      if (controller.signal.aborted || busy) return;
+      if (request.accepts(entry.revision)) detail = entry;
+      else stale = true;
     }).catch((error) => {
       if (!controller.signal.aborted) entryError = String(error);
     });
@@ -252,7 +252,7 @@
       <button type="button" onclick={() => window.location.reload()}>Reload</button>
     </div>
   {/if}
-  {#if editError}
+  {#if editError && !stale}
     <div class="alert" role="alert">
       <span>Update not confirmed. {editError}</span>
       <button type="button" class="icon" aria-label="Dismiss error" onclick={() => editError = ""}><X size={16}/></button>
@@ -295,7 +295,7 @@
             {#if entryError}
               <div class="alert" role="alert">{entryError} <button type="button" onclick={() => reloadEntry++}>Retry</button></div>
             {:else if detail && detail.entry_key === current.key}
-              <Reference entry={current} {detail} locked={locked || detail.revision !== review.revision} {here} {queue} {selected} {stage} {undo} {edit} {busy} />
+              <Reference {detail} locked={locked || detail.revision !== review.revision} {here} {queue} {selected} {stage} {undo} {edit} {busy} />
             {:else}
               <p role="status">{stale ? "This entry is out of date." : "Loading entry…"}</p>
             {/if}
