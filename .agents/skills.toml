@@ -26,4 +26,4 @@ remote = "git@github.com:bet-lab/skills-refero.git"
 
 [[repo]]
 name = "writing"
-remote = "git@github.com:betlab-papers/writing-agent-playbook.git"
+remote = "git@github.com:dartworklabs/skills-writing.git"
